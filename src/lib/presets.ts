@@ -1,5 +1,5 @@
 export interface Preset {
-  id: 'passing' | 'failing' | 'panel';
+  id: 'blank' | 'passing' | 'failing' | 'panel' | 'tina-diy';
   name: string;
   description: string;
   source: string;
@@ -106,7 +106,71 @@ const PANEL_TARGET = [
   '',
 ].join('\n');
 
+const TINA_DIYLC_SOURCE = `VS2         0 -5v 5
+VS1         +5v 0 5
+VG1         20 22 DC 0 AC 1 0
++ SIN( 0 1 50 0 0 0 )
+VG1_DC      22 0 1
+R16         4 3 1.8K
+R15         5 0 3.9K
+R14         0 4 1K
+C6          6 5  1N
+XOP7         5 4 +5v -5v 3 LF347; use the appr. opamp model
+R13         8 7 18K
+R12         9 8 6.8K
+C5          10 9  1N
+XOP5         0 8 +5v -5v 7 LF347; use the appr. opamp model
+R6          11 10 15K
+R5          12 11 6.8K
+C4          13 12  1N
+XOP4         0 11 +5v -5v 10 LF347; use the appr. opamp model
+R4          14 13 15K
+R3          15 14 6.8K
+C3          16 15  1N
+XOP3         0 14 +5v -5v 13 LF347; use the appr. opamp model
+R9          17 16 15K
+R11         18 6 15K
+R10         19 0 3.9K
+R8          0 18 1K
+C7          20 19  1N
+R7          21 17 6.8K
+C2          20 21  1N
+XOP6         19 18 +5v -5v 6 LF347; use the appr. opamp model
+XOP2         0 17 +5v -5v 16 LF347; use the appr. opamp model
+`;
+
+const TINA_DIYLC_TARGET = `C4    N001  N002  1nF ; Ceramic Capacitor (Radial) [Passive]
+C5    N003  N004  1nF ; Ceramic Capacitor (Radial) [Passive]
+C6    N005  N006  1nF ; Ceramic Capacitor (Radial) [Passive]
+C7    N007  N008  1nF ; Ceramic Capacitor (Radial) [Passive]
+C8    N009  N005  1nF ; Ceramic Capacitor (Radial) [Passive]
+C9    N010  N011  1nF ; Ceramic Capacitor (Radial) [Passive]
+R10   N012  N013  18K ; Resistor [Passive]
+R11   N009  N014  3.9K ; Resistor [Passive]
+R12   N014  N015  1K ; Resistor [Passive]
+R13   N016  N011  15K ; Resistor [Passive]
+R14   N007  N014  3.9K ; Resistor [Passive]
+R15   N014  N017  1K ; Resistor [Passive]
+R16   N017  N018  1.8K ; Resistor [Passive]
+R3    N019  N001  6.8K ; Resistor [Passive]
+R4    N004  N019  15K ; Resistor [Passive]
+R5    N020  N010  6.8K ; Resistor [Passive]
+R6    N020  N002  15K ; Resistor [Passive]
+R7    N016  N006  6.8K ; Resistor [Passive]
+R8    N015  N014  15K ; Resistor [Passive]
+R9    N013  N003  6.8K ; Resistor [Passive]
+U1A   N011  N016  N014  N022  N014  N020  N002  N004  N019  N014  N023  N014  N021  N024  LF347 ; DIP IC [Semiconductors]
+U2B   N012  N013  N014  N022  N009  N015  N008  N025  N025  N014  N023  N007  N017  N018  LF347 ; DIP IC [Semiconductors]
+`;
+
 export const PRESETS: Preset[] = [
+  {
+    id: 'blank',
+    name: 'Blank',
+    description: 'Empty editors — paste or type your own Source and Target netlists.',
+    source: '',
+    target: '',
+  },
   {
     id: 'passing',
     name: 'Passing Circuit (Renamed Refs & Flipped Resistors)',
@@ -127,5 +191,12 @@ export const PRESETS: Preset[] = [
     description: 'A CSV terminal-block wire schedule against a renamed, tab-separated field checkout list.',
     source: PANEL_SOURCE,
     target: PANEL_TARGET,
+  },
+  {
+    id: 'tina-diy',
+    name: 'TINA SPICE vs DIYLC (LF347 Real Exports)',
+    description: 'Real TINA SPICE and DIYLC exports. Normalizes sources, LF347 quad op-amp gates and 1N/1nF values. R8 in the DIYLC export connects to N014 instead of N008, so one feedback connection differs.',
+    source: TINA_DIYLC_SOURCE,
+    target: TINA_DIYLC_TARGET,
   },
 ];
