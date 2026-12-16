@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="EveryLVS — format-agnostic netlist isomorphism and visual topology diffing. Runs fully in your browser with zero network calls."
+    />
+    <meta name="color-scheme" content="dark light" />
+    <title>EveryLVS — Netlist Isomorphism &amp; Visual Topology Diff</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%230b1b27'/%3E%3Cpath d='M8 12h8l4 6h8M8 24h7l5-6' fill='none' stroke='%232dd4bf' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='8' cy='12' r='2.7' fill='%232dd4bf'/%3E%3Ccircle cx='8' cy='24' r='2.7' fill='%232dd4bf'/%3E%3Ccircle cx='28' cy='18' r='2.7' fill='%23fbbf24'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="topbar-row topbar-primary">
+          <div class="brand">
+            <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+              <defs>
+                <linearGradient id="brand-gradient" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#5eead4" />
+                  <stop offset="1" stop-color="#0ea5a0" />
+                </linearGradient>
+              </defs>
+              <rect x="1.5" y="1.5" width="37" height="37" rx="10.5" fill="#0c1f2c" stroke="rgba(94,234,212,.35)" stroke-width="1.2" />
+              <path d="M9 13h7.5l4.5 7h9" fill="none" stroke="url(#brand-gradient)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M9 27h7l4.2-7" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M26 20v6" fill="none" stroke="#fbbf24" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="1 4.2" />
+              <circle cx="9" cy="13" r="2.8" fill="#2dd4bf" />
+              <circle cx="9" cy="27" r="2.8" fill="#38bdf8" />
+              <circle cx="21" cy="20" r="2.6" fill="#0c1f2c" stroke="#5eead4" stroke-width="1.8" />
+              <circle cx="30" cy="20" r="3.2" fill="#fbbf24" />
+              <circle cx="26" cy="28" r="2.2" fill="#0c1f2c" stroke="#fbbf24" stroke-width="1.6" />
+            </svg>
+            <div class="brand-copy">
+              <div class="brand-title-row">
+                <h1>Every<span class="brand-accent">LVS</span></h1>
+                <span class="version-pill">v1.0</span>
+              </div>
+              <p class="brand-subtitle">Format-Agnostic Netlist Isomorphism &amp; Visual Topology Diff</p>
+            </div>
+          </div>
+
+          <div class="topbar-actions">
+            <label class="preset-control" for="preset-select">
+              <span class="control-kicker">Preset</span>
+              <select id="preset-select" aria-label="Built-in test case"></select>
+            </label>
+            <span class="toolbar-divider" aria-hidden="true"></span>
+            <button id="download-json" class="btn btn-primary" type="button" title="Download both inferred canonical netlists as JSON">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 20h16" /></svg>
+              <span>Canonical JSON</span>
+            </button>
+            <button id="download-report" class="btn" type="button" title="Download a Markdown diff report for the current comparison">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4M10 12h5M10 16h5" /></svg>
+              <span>Diff Report</span>
+            </button>
+            <button id="theme-toggle" class="btn btn-icon" type="button" aria-label="Switch to light theme" title="Switch to light theme">
+              <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6 6.2 6.2M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6" /></svg>
+              <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.4A8.2 8.2 0 0 1 9.6 4a8.3 8.3 0 1 0 10.4 10.4Z" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="topbar-row topbar-rules">
+          <div class="rules-group" role="group" aria-label="Match rules">
+            <span class="rules-kicker">Match rules</span>
+            <label class="toggle" title="Strip raw net labels before matching. Identity comes from connectivity only.">
+              <input type="checkbox" id="opt-ignore-nets" />
+              <span class="switch" aria-hidden="true"></span>
+              <span class="toggle-label">Ignore Net Names</span>
+            </label>
+            <label class="toggle" title="Let components match even when their reference designators differ (R1 may match R7).">
+              <input type="checkbox" id="opt-ignore-refs" />
+              <span class="switch" aria-hidden="true"></span>
+              <span class="toggle-label">Ignore Ref Designators</span>
+            </label>
+            <label class="toggle" title="Treat pins 1 and 2 of R, C, L, FB and FUSE as one interchangeable pin class.">
+              <input type="checkbox" id="opt-passive-symmetry" />
+              <span class="switch" aria-hidden="true"></span>
+              <span class="toggle-label">Passive Pin-Swap Symmetry</span>
+            </label>
+            <label class="toggle" title="Check whether the Target embeds in the Source. Extra Source nodes stay as context.">
+              <input type="checkbox" id="opt-subgraph" />
+              <span class="switch" aria-hidden="true"></span>
+              <span class="toggle-label">Subgraph Mode</span>
+            </label>
+          </div>
+          <div class="engine-badge" title="Parsing, matching and rendering all run locally in this browser. No source text leaves this page.">
+            <span class="engine-dot" aria-hidden="true"></span>
+            <span>Local deterministic engine</span>
+            <span class="engine-sep">/</span>
+            <span>zero network</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="editors" aria-label="Netlist inputs">
+          <article class="panel editor-panel" data-side="source">
+            <header class="pane-header">
+              <div class="pane-heading">
+                <span class="side-badge source" aria-hidden="true">A</span>
+                <div>
+                  <h2 class="pane-title">Source <span class="slash">/</span> <span class="pane-kind">Schematic</span></h2>
+                  <p class="pane-caption">Golden reference connectivity</p>
+                </div>
+              </div>
+              <div class="pane-meta" id="source-editor-meta"></div>
+            </header>
+            <div class="code-editor" id="source-editor">
+              <div class="gutter" aria-hidden="true"><div class="gutter-inner" id="source-gutter"></div></div>
+              <div class="code-area">
+                <pre class="highlight-layer" id="source-highlight" aria-hidden="true"><div class="code-lines" id="source-code"></div></pre>
+                <textarea
+                  id="source-input"
+                  class="code-input"
+                  spellcheck="false"
+                  wrap="off"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  autocorrect="off"
+                  aria-label="Source or schematic netlist"
+                ></textarea>
+              </div>
+            </div>
+          </article>
+
+          <article class="panel editor-panel" data-side="target">
+            <header class="pane-header">
+              <div class="pane-heading">
+                <span class="side-badge target" aria-hidden="true">B</span>
+                <div>
+                  <h2 class="pane-title">Target <span class="slash">/</span> <span class="pane-kind">Physical Layout</span></h2>
+                  <p class="pane-caption">Layout netlist or wire manifest</p>
+                </div>
+              </div>
+              <div class="pane-meta" id="target-editor-meta"></div>
+            </header>
+            <div class="code-editor" id="target-editor">
+              <div class="gutter" aria-hidden="true"><div class="gutter-inner" id="target-gutter"></div></div>
+              <div class="code-area">
+                <pre class="highlight-layer" id="target-highlight" aria-hidden="true"><div class="code-lines" id="target-code"></div></pre>
+                <textarea
+                  id="target-input"
+                  class="code-input"
+                  spellcheck="false"
+                  wrap="off"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  autocorrect="off"
+                  aria-label="Target or physical layout netlist"
+                ></textarea>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section id="status-banner" class="status-banner status-empty" aria-live="polite">
+          <div class="status-main">
+            <div class="status-icon" id="status-icon" aria-hidden="true"></div>
+            <div class="status-copy">
+              <div class="status-title" id="status-title">AWAITING NETLISTS</div>
+              <div class="status-detail" id="status-detail"></div>
+            </div>
+          </div>
+          <div class="trace-chip" id="trace-chip" hidden></div>
+          <div class="legend" aria-label="Graph status legend">
+            <span class="legend-item"><span class="legend-dot verified" aria-hidden="true"></span>Verified</span>
+            <span class="legend-item"><span class="legend-dot divergent" aria-hidden="true"></span>Divergent</span>
+            <span class="legend-item"><span class="legend-dot context" aria-hidden="true"></span>Source context</span>
+            <span class="legend-item"><span class="legend-dot pair" aria-hidden="true"></span>Matched pair</span>
+          </div>
+        </section>
+
+        <section class="graphs" aria-label="Topology graphs">
+          <article class="panel graph-panel" data-graph="source">
+            <header class="pane-header graph-header">
+              <div class="pane-heading">
+                <span class="side-badge source" aria-hidden="true">A</span>
+                <div>
+                  <h2 class="pane-title">Source Topology</h2>
+                  <p class="pane-caption">Component ↔ net bipartite graph</p>
+                </div>
+              </div>
+              <div class="graph-header-right">
+                <span class="graph-meta" id="source-graph-meta">0 nodes · 0 edges</span>
+                <div class="graph-tools" role="group" aria-label="Source graph zoom controls">
+                  <button class="tool-btn" type="button" data-graph-action="zoom-out" data-graph-side="source" title="Zoom out" aria-label="Zoom out source graph">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
+                  </button>
+                  <button class="tool-btn" type="button" data-graph-action="zoom-in" data-graph-side="source" title="Zoom in" aria-label="Zoom in source graph">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                  </button>
+                  <button class="tool-btn" type="button" data-graph-action="fit" data-graph-side="source" title="Fit graph to view" aria-label="Fit source graph">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4" /></svg>
+                  </button>
+                </div>
+              </div>
+            </header>
+            <div class="cy-shell">
+              <div id="cy-source" class="cy-canvas" role="img" aria-label="Source topology graph"></div>
+              <div class="cy-empty" id="source-empty" hidden>
+                <div class="empty-mark" aria-hidden="true">∅</div>
+                <p class="empty-title">No topology yet</p>
+                <p class="empty-text">Paste a netlist into the Source editor to render its component–net graph.</p>
+              </div>
+            </div>
+            <footer class="graph-footer">
+              <span class="graph-hint">All labels visible · hover to isolate related nodes</span>
+              <span class="graph-engine" id="source-engine">Wheel layout · topology order</span>
+            </footer>
+          </article>
+
+          <article class="panel graph-panel" data-graph="target">
+            <header class="pane-header graph-header">
+              <div class="pane-heading">
+                <span class="side-badge target" aria-hidden="true">B</span>
+                <div>
+                  <h2 class="pane-title">Target Topology</h2>
+                  <p class="pane-caption">Component ↔ net bipartite graph</p>
+                </div>
+              </div>
+              <div class="graph-header-right">
+                <span class="graph-meta" id="target-graph-meta">0 nodes · 0 edges</span>
+                <div class="graph-tools" role="group" aria-label="Target graph zoom controls">
+                  <button class="tool-btn" type="button" data-graph-action="zoom-out" data-graph-side="target" title="Zoom out" aria-label="Zoom out target graph">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
+                  </button>
+                  <button class="tool-btn" type="button" data-graph-action="zoom-in" data-graph-side="target" title="Zoom in" aria-label="Zoom in target graph">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                  </button>
+                  <button class="tool-btn" type="button" data-graph-action="fit" data-graph-side="target" title="Fit graph to view" aria-label="Fit target graph">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4" /></svg>
+                  </button>
+                </div>
+              </div>
+            </header>
+            <div class="cy-shell">
+              <div id="cy-target" class="cy-canvas" role="img" aria-label="Target topology graph"></div>
+              <div class="cy-empty" id="target-empty" hidden>
+                <div class="empty-mark" aria-hidden="true">∅</div>
+                <p class="empty-title">No topology yet</p>
+                <p class="empty-text">Paste a netlist or wire schedule into the Target editor to render its graph.</p>
+              </div>
+            </div>
+            <footer class="graph-footer">
+              <span class="graph-hint">Border color = matched pair · amber outline = nearest candidate</span>
+              <span class="graph-engine" id="target-engine">Wheel layout · topology order</span>
+            </footer>
+          </article>
+        </section>
+
+        <section class="panel drawer" id="drawer">
+          <button class="drawer-toggle" id="drawer-toggle" type="button" aria-expanded="false" aria-controls="drawer-body">
+            <span class="drawer-title">
+              <span class="drawer-icon" aria-hidden="true">{ }</span>
+              <span>Inferred JSON &amp; Parse Log</span>
+              <span class="drawer-count" id="drawer-count">—</span>
+            </span>
+            <span class="drawer-chevron" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+            </span>
+          </button>
+          <div class="drawer-body" id="drawer-body" hidden>
+            <div class="drawer-grid">
+              <div class="json-pane">
+                <div class="drawer-tabs" role="tablist" aria-label="Canonical netlist JSON">
+                  <button class="tab active" type="button" role="tab" aria-selected="true" data-json-tab="source" id="tab-source">Source JSON</button>
+                  <button class="tab" type="button" role="tab" aria-selected="false" data-json-tab="target" id="tab-target">Target JSON</button>
+                  <span class="json-meta" id="json-meta"></span>
+                </div>
+                <pre class="json-view" id="json-view" role="tabpanel" aria-labelledby="tab-source" tabindex="0"></pre>
+              </div>
+              <div class="log-pane">
+                <div class="log-columns">
+                  <div class="log-column">
+                    <h3><span class="side-badge source small" aria-hidden="true">A</span> Source <span class="log-stats" id="source-log-stats"></span></h3>
+                    <div class="log-list" id="source-log"></div>
+                  </div>
+                  <div class="log-column">
+                    <h3><span class="side-badge target small" aria-hidden="true">B</span> Target <span class="log-stats" id="target-log-stats"></span></h3>
+                    <div class="log-list" id="target-log"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

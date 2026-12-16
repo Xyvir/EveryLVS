@@ -1,0 +1,21 @@
+{
+  "name": "everylvs",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "EveryLVS — client-side, format-agnostic netlist isomorphism and visual topology diffing.",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "cytoscape": "^3.35.1",
+    "cytoscape-cola": "^2.5.1"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vite-plugin-singlefile": "^2.3.4"
+  }
+}
