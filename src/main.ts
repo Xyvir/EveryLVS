@@ -79,7 +79,7 @@ interface GraphCtx {
   lastSize: string;
 }
 
-type TraceRelation = 'matched' | 'nearest' | 'none';
+type TraceRelation = 'matched' | 'near' | 'diff' | 'nearest' | 'none';
 
 interface PairColorMaps {
   source: Map<string, string>;
@@ -456,9 +456,26 @@ function fitGraph(ctx: GraphCtx): void {
 }
 
 function statusAccent(status: NodeStatus, theme: Theme): string {
-  if (status === 'verified') return theme === 'dark' ? '#34d399' : '#0f8a5f';
-  if (status === 'divergent') return theme === 'dark' ? '#fb7185' : '#e11d48';
-  return theme === 'dark' ? '#5a748a' : '#94a3b8';
+  switch (status) {
+    case 'verified':
+      return theme === 'dark' ? '#34d399' : '#0f8a5f';
+    case 'near':
+      return theme === 'dark' ? '#38bdf8' : '#0284c7';
+    case 'diff':
+      return theme === 'dark' ? '#fbbf24' : '#d97706';
+    case 'divergent':
+      return theme === 'dark' ? '#fb7185' : '#e11d48';
+    default:
+      return theme === 'dark' ? '#7b93a8' : '#64748b';
+  }
+}
+
+/** Small upper-right status pip, separate from the matched-pair colour. */
+function statusPip(status: NodeStatus, theme: Theme): string {
+  const ring = theme === 'dark' ? '#07121c' : '#ffffff';
+  const fill = statusAccent(status, theme);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.2" fill="${fill}" stroke="${ring}" stroke-width="2.4"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
 /**
@@ -469,12 +486,12 @@ function statusAccent(status: NodeStatus, theme: Theme): string {
 function buildPairColors(comparison: ComparisonResult, theme: Theme): PairColorMaps {
   const palette = buildPalette(theme);
   const rank = new Map(comparison.source.canonicalOrder.map((id, index) => [id, index]));
-  const verified = comparison.source.nodes
-    .filter((node) => node.status === 'verified')
+  const paired = comparison.source.nodes
+    .filter((node) => comparison.sourceToTarget.has(node.id))
     .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
   const source = new Map<string, string>();
   const target = new Map<string, string>();
-  verified.forEach((node, index) => {
+  paired.forEach((node, index) => {
     const color = palette[index % palette.length];
     source.set(node.id, color);
     const targetId = comparison.sourceToTarget.get(node.id);
@@ -525,19 +542,23 @@ function renderGraph(ctx: GraphCtx, view: SideView): void {
 
   const elements: ElementDefinition[] = [];
   for (const node of sortedNodes) {
-    const accent = node.status === 'verified'
-      ? (sideColors.get(node.id) ?? statusAccent('verified', state.theme))
-      : statusAccent(node.status, state.theme);
+    const accent = sideColors.get(node.id) ?? statusAccent(node.status, state.theme);
     elements.push({
       group: 'nodes',
-      data: { id: node.id, label: node.cyLabel, accent, rank: rankById.get(node.id) ?? 0 },
+      data: {
+        id: node.id,
+        label: node.cyLabel,
+        accent,
+        rank: rankById.get(node.id) ?? 0,
+        pip: statusPip(node.status, state.theme),
+      },
       classes: `${node.kind} status-${node.status}${fixIds?.has(node.id) ? ' fix-hint' : ''}`,
     });
   }
   for (const edge of sortedEdges) {
-    const accent = edge.status === 'verified'
-      ? (sideColors.get(edge.targetId) ?? sideColors.get(edge.sourceId) ?? statusAccent('verified', state.theme))
-      : statusAccent(edge.status, state.theme);
+    const accent = edge.status === 'diff' || edge.status === 'context'
+      ? statusAccent(edge.status, state.theme)
+      : (sideColors.get(edge.targetId) ?? sideColors.get(edge.sourceId) ?? statusAccent(edge.status, state.theme));
     elements.push({
       group: 'edges',
       data: { id: edge.id, source: edge.sourceId, target: edge.targetId, label: edge.pin, accent },
@@ -639,6 +660,12 @@ function highlightedLineColors(
   return result;
 }
 
+function traceRelationForNode(node: NodeView | undefined): TraceRelation {
+  if (node?.status === 'diff') return 'diff';
+  if (node?.status === 'verified') return 'matched';
+  return 'near';
+}
+
 function setHover(ref: ActiveRef): void {
   if (state.hovered && state.hovered.side === ref.side && state.hovered.id === ref.id) return;
   state.hovered = { ...ref };
@@ -678,7 +705,7 @@ function applySelection(): void {
       const direct = comparison.sourceToTarget.get(active.id);
       if (direct) {
         targetId = direct;
-        relation = 'matched';
+        relation = traceRelationForNode(comparison.source.nodeById.get(active.id));
       } else {
         const nearest = comparison.sourceNearest.get(active.id);
         if (nearest) {
@@ -691,7 +718,7 @@ function applySelection(): void {
       const direct = comparison.targetToSource.get(active.id);
       if (direct) {
         sourceId = direct;
-        relation = 'matched';
+        relation = traceRelationForNode(comparison.target.nodeById.get(active.id));
       } else {
         const nearest = comparison.targetNearest.get(active.id);
         if (nearest) {
@@ -780,10 +807,18 @@ function renderTraceChip(
     chip.innerHTML = `<span class="trace-label"><strong>${escapeHtml(shortNodeLabel(activeNode))}</strong> · ${sideText}</span><span class="trace-tag none">No counterpart</span>`;
     chip.title = activeNode?.displayName ?? '';
   } else {
-    const tag = relation === 'matched'
-      ? (comparison.status === 'mismatch' ? 'WL-verified pair' : 'Verified counterpart')
-      : 'Nearest WL candidate';
-    const tagClass = relation === 'matched' ? 'matched' : 'nearest';
+    let tag = 'Nearest WL candidate';
+    let tagClass = 'nearest';
+    if (relation === 'matched') {
+      tag = comparison.status === 'mismatch' ? 'WL-verified pair' : 'Verified counterpart';
+      tagClass = 'matched';
+    } else if (relation === 'near') {
+      tag = 'Near-match pair';
+      tagClass = 'near';
+    } else if (relation === 'diff') {
+      tag = 'Differs here';
+      tagClass = 'diff';
+    }
     chip.innerHTML = `<span class="trace-label"><strong>${escapeHtml(shortNodeLabel(sourceNode))}</strong> <span class="trace-arrow">→</span> <strong>${escapeHtml(shortNodeLabel(targetNode))}</strong></span><span class="trace-tag ${tagClass}">${tag}</span>`;
     chip.title = `${sourceNode.displayName}  ↔  ${targetNode.displayName}`;
   }
@@ -825,9 +860,24 @@ function bannerDetail(comparison: ComparisonResult): string {
       return `All ${comparison.target.nodeCount} Target nodes embed in the ${comparison.source.nodeCount}-node Source. ${extra} Source node${extra === 1 ? '' : 's'} remain as context.`;
     }
     case 'mismatch': {
+      const parts: string[] = [];
       const fixMessage = singleFixMessage(comparison);
-      const prefix = fixMessage ? `${fixMessage} ` : '';
-      return `${prefix}${comparison.verifiedPairs} WL-verified pair${comparison.verifiedPairs === 1 ? '' : 's'} · Source ${comparison.divergentSource} divergent · Target ${comparison.divergentTarget} divergent. Hover any node to trace its counterpart or nearest candidate.`;
+      if (fixMessage) parts.push(fixMessage);
+      if (comparison.alignedPairs > 0) {
+        const agree = comparison.verifiedPairs + comparison.nearPairs;
+        parts.push(
+          `${agree} of ${comparison.alignedPairs} aligned pair${comparison.alignedPairs === 1 ? '' : 's'} agree (${comparison.verifiedPairs} exact, ${comparison.nearPairs} near).`,
+        );
+      }
+      if (comparison.edgeDiffs.length > 0 && !comparison.singleFix) {
+        const count = comparison.edgeDiffs.length;
+        parts.push(`${count} connection end${count === 1 ? '' : 's'} differ.`);
+      }
+      if (comparison.divergentTotal > 0) {
+        parts.push(`${comparison.divergentTotal} node${comparison.divergentTotal === 1 ? '' : 's'} unmatched.`);
+      }
+      parts.push('Hover any node to trace its counterpart or nearest candidate.');
+      return parts.join(' ');
     }
     default: {
       if (comparison.source.nodeCount === 0 && comparison.target.nodeCount === 0) {

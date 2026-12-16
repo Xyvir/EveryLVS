@@ -10,6 +10,15 @@ interface GraphPalette {
   netVerifiedBg: string;
   netVerifiedBorder: string;
   netVerifiedText: string;
+  compNearBg: string;
+  compNearText: string;
+  netNearBg: string;
+  netNearText: string;
+  compDiffBg: string;
+  compDiffText: string;
+  netDiffBg: string;
+  netDiffText: string;
+  fixHint: string;
   edgeVerified: string;
   edgeVerifiedLabel: string;
   compDivergentBg: string;
@@ -42,6 +51,15 @@ const DARK: GraphPalette = {
   netVerifiedBg: '#0d7a67',
   netVerifiedBorder: '#6ee7b7',
   netVerifiedText: '#f0fdfa',
+  compNearBg: '#0f2234',
+  compNearText: '#dbeafe',
+  netNearBg: '#0b5e7a',
+  netNearText: '#ecfeff',
+  compDiffBg: '#3a2a10',
+  compDiffText: '#fef3c7',
+  netDiffBg: '#b45309',
+  netDiffText: '#fffbeb',
+  fixHint: '#c084fc',
   edgeVerified: '#3aa89c',
   edgeVerifiedLabel: '#93e4d9',
   compDivergentBg: '#351520',
@@ -74,6 +92,15 @@ const LIGHT: GraphPalette = {
   netVerifiedBg: '#0f8a6a',
   netVerifiedBorder: '#065f46',
   netVerifiedText: '#ffffff',
+  compNearBg: '#eff6ff',
+  compNearText: '#1e3a8a',
+  netNearBg: '#0e7490',
+  netNearText: '#ffffff',
+  compDiffBg: '#fffbeb',
+  compDiffText: '#78350f',
+  netDiffBg: '#b45309',
+  netDiffText: '#ffffff',
+  fixHint: '#7c3aed',
   edgeVerified: '#0f8a6a',
   edgeVerifiedLabel: '#0b6b58',
   compDivergentBg: '#fff1f2',
@@ -126,6 +153,17 @@ export function graphStyles(theme: Theme): StylesheetJson {
         color: p.compContextText,
         'background-color': p.compContextBg,
         'border-color': 'data(accent)',
+        'background-image': 'data(pip)',
+        'background-fit': 'none',
+        'background-width': 18,
+        'background-height': 18,
+        'background-position-x': '100%',
+        'background-position-y': '0%',
+        'background-offset-x': -3,
+        'background-offset-y': 3,
+        'background-clip': 'none',
+        'background-image-containment': 'over',
+        'background-image-opacity': 1,
       },
     },
     {
@@ -168,6 +206,42 @@ export function graphStyles(theme: Theme): StylesheetJson {
       },
     },
     {
+      selector: 'node.status-near',
+      style: {
+        'background-color': p.compNearBg,
+        color: p.compNearText,
+        'underlay-color': 'data(accent)',
+        'underlay-opacity': 0.16,
+      },
+    },
+    {
+      selector: 'node.net.status-near',
+      style: {
+        'background-color': p.netNearBg,
+        color: p.netNearText,
+        'underlay-color': 'data(accent)',
+        'underlay-opacity': 0.24,
+      },
+    },
+    {
+      selector: 'node.status-diff',
+      style: {
+        'background-color': p.compDiffBg,
+        color: p.compDiffText,
+        'underlay-color': p.counterpart,
+        'underlay-opacity': 0.3,
+      },
+    },
+    {
+      selector: 'node.net.status-diff',
+      style: {
+        'background-color': p.netDiffBg,
+        color: p.netDiffText,
+        'underlay-color': p.counterpart,
+        'underlay-opacity': 0.34,
+      },
+    },
+    {
       selector: 'node.status-divergent',
       style: {
         'background-color': p.compDivergentBg,
@@ -207,8 +281,8 @@ export function graphStyles(theme: Theme): StylesheetJson {
       style: {
         'border-width': 4.2,
         'border-style': 'dashed',
-        'border-color': p.inspected,
-        'underlay-color': p.inspected,
+        'border-color': p.fixHint,
+        'underlay-color': p.fixHint,
         'underlay-opacity': 0.42,
         'underlay-padding': 7,
         'z-index': 25,
@@ -244,9 +318,18 @@ export function graphStyles(theme: Theme): StylesheetJson {
       },
     },
     {
-      selector: 'edge.status-divergent',
+      selector: 'edge.status-near',
       style: {
-        width: 2.4,
+        width: 1.9,
+        opacity: 0.78,
+        'text-background-color': p.labelBg,
+      },
+    },
+    {
+      selector: 'edge.status-diff',
+      style: {
+        width: 3.2,
+        'line-style': 'dashed',
         opacity: 1,
         'text-background-color': p.labelBg,
       },

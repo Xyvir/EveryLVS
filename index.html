@@ -171,8 +171,10 @@
           <div class="trace-chip" id="trace-chip" hidden></div>
           <div class="legend" aria-label="Graph status legend">
             <span class="legend-item"><span class="legend-dot verified" aria-hidden="true"></span>Verified</span>
-            <span class="legend-item"><span class="legend-dot divergent" aria-hidden="true"></span>Divergent</span>
-            <span class="legend-item"><span class="legend-dot context" aria-hidden="true"></span>Source context</span>
+            <span class="legend-item"><span class="legend-dot near" aria-hidden="true"></span>Near match</span>
+            <span class="legend-item"><span class="legend-dot diff" aria-hidden="true"></span>Differs</span>
+            <span class="legend-item"><span class="legend-dot divergent" aria-hidden="true"></span>Unmatched</span>
+            <span class="legend-item"><span class="legend-dot context" aria-hidden="true"></span>Context</span>
             <span class="legend-item"><span class="legend-dot pair" aria-hidden="true"></span>Matched pair</span>
             <span class="legend-item" id="legend-fix" hidden><span class="legend-dot fix" aria-hidden="true"></span>Suggested fix</span>
           </div>
@@ -212,7 +214,7 @@
               </div>
             </div>
             <footer class="graph-footer">
-              <span class="graph-hint">All labels visible · hover to isolate related nodes · blue dashed = suggested fix</span>
+              <span class="graph-hint">All labels visible · hover to isolate related nodes · corner pip = status</span>
               <span class="graph-engine" id="source-engine">Wheel layout · topology order</span>
             </footer>
           </article>
@@ -250,7 +252,7 @@
               </div>
             </div>
             <footer class="graph-footer">
-              <span class="graph-hint">Border color = matched pair · amber outline = nearest candidate · blue dashed = suggested fix</span>
+              <span class="graph-hint">Corner pip = status · border hue = matched pair · violet dashed = suggested fix</span>
               <span class="graph-engine" id="target-engine">Wheel layout · topology order</span>
             </footer>
           </article>

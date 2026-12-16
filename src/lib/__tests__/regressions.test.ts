@@ -3,7 +3,7 @@ import { compareNetlists } from '../compare';
 import { normalizeValueKey } from '../model';
 import { parseNetlist } from '../parser';
 import { PRESETS } from '../presets';
-import { buildDiffReport } from '../report';
+import { buildDiffReport, statusHeadline } from '../report';
 import { DEFAULT_OPTIONS, type CanonicalNetlist, type ParseResult } from '../types';
 
 const VALUE_STYLE_DIYLC = `C4    N001  N002  1nF ; Ceramic Capacitor (Radial) [Passive]
@@ -144,8 +144,18 @@ describe('built-in presets', () => {
     expect(comparison.status).toBe('mismatch');
     expect(comparison.source).toMatchObject({ componentCount: 9, netCount: 8 });
     expect(comparison.target).toMatchObject({ componentCount: 8, netCount: 8 });
-    expect(comparison.divergentTotal).toBe(21);
-    expect(comparison.verifiedPairs).toBe(6);
+    expect(comparison).toMatchObject({
+      alignedPairs: 16,
+      verifiedPairs: 6,
+      nearPairs: 5,
+      diffPairs: 5,
+      divergentSource: 1,
+      divergentTarget: 0,
+      divergentTotal: 1,
+    });
+    expect(comparison.edgeDiffs).toHaveLength(6);
+    expect(comparison.source.nodes.filter((node) => node.status === 'divergent').map((node) => node.rawRef)).toEqual(['C1']);
+    expect(statusHeadline(comparison)).toBe('TOPOLOGY MISMATCH — 1 UNMATCHED NODE');
     expect(comparison.singleFix).toBeUndefined();
   });
 
@@ -170,8 +180,19 @@ describe('TINA SPICE vs DIYLC normalization', () => {
     expect(comparison.source).toMatchObject({ componentCount: 26, netCount: 22, nodeCount: 48, edgeCount: 70 });
     expect(comparison.target).toMatchObject({ componentCount: 26, netCount: 22, nodeCount: 48, edgeCount: 70 });
     expect(comparison.status).toBe('mismatch');
-    expect(comparison.divergentTotal).toBe(82);
-    expect(comparison.verifiedPairs).toBe(7);
+    expect(comparison).toMatchObject({
+      alignedPairs: 48,
+      verifiedPairs: 7,
+      nearPairs: 38,
+      diffPairs: 3,
+      divergentSource: 0,
+      divergentTarget: 0,
+      divergentTotal: 0,
+    });
+    expect(comparison.edgeDiffs).toHaveLength(2);
+    expect(statusHeadline(comparison)).toBe('TOPOLOGY MISMATCH — 1 PIN DIFFERENCE');
+    expect(comparison.source.nodes.filter((node) => node.status === 'diff').map((node) => node.rawRef ?? node.rawLabel).sort()).toEqual(['0', '6', 'R11']);
+    expect(comparison.target.nodes.filter((node) => node.status === 'diff').map((node) => node.rawRef ?? node.rawLabel).sort()).toEqual(['N008', 'N014', 'R8']);
     expect(comparison.singleFix).toMatchObject({
       side: 'target',
       componentRawRef: 'R8',
@@ -182,6 +203,7 @@ describe('TINA SPICE vs DIYLC normalization', () => {
     const report = buildDiffReport(comparison);
     expect(report).toContain('Suggested single-pin fix');
     expect(report).toContain('Move Target R8 pin 2 from N014 to N008.');
+    expect(report).toContain('## Differing connections');
 
     const sourceComponents = comparison.source.netlist.components;
     const targetComponents = comparison.target.netlist.components;
@@ -204,6 +226,8 @@ describe('TINA SPICE vs DIYLC normalization', () => {
     const { comparison } = comparePreset('tina-diy', fixedTarget);
     expect(comparison.status).toBe('match');
     expect(comparison.singleFix).toBeUndefined();
+    expect(comparison).toMatchObject({ alignedPairs: 48, verifiedPairs: 48, nearPairs: 0, diffPairs: 0, divergentTotal: 0 });
+    expect(comparison.edgeDiffs).toEqual([]);
     expect(comparison.source).toMatchObject({ componentCount: 26, netCount: 22, nodeCount: 48, edgeCount: 70 });
     expect(comparison.target).toMatchObject({ componentCount: 26, netCount: 22, nodeCount: 48, edgeCount: 70 });
   });

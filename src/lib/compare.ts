@@ -2,7 +2,9 @@ import type { CanonicalNetlist, MatchOptions } from './types';
 import {
   baseClassKey,
   buildMatchGraph,
+  nodeBaseCompatible,
   type MatchGraph,
+  type MatchGraphEdge,
   type MatchGraphNode,
   type NodeKind,
 } from './graph';
@@ -12,8 +14,8 @@ import { canonicalNodeOrder } from './canonical';
 import { normalizePair } from './normalize';
 
 export type Side = 'source' | 'target';
-export type NodeStatus = 'verified' | 'divergent' | 'context';
-export type EdgeStatus = NodeStatus;
+export type NodeStatus = 'verified' | 'near' | 'diff' | 'divergent' | 'context';
+export type EdgeStatus = 'verified' | 'near' | 'diff' | 'context';
 export type ComparisonStatus = 'match' | 'subgraph' | 'mismatch' | 'empty';
 
 export interface NodeView {
@@ -40,6 +42,15 @@ export interface EdgeView {
   pin: string;
   pinGroup: string;
   status: EdgeStatus;
+}
+
+export interface EdgeDiff {
+  side: Side;
+  edgeId: string;
+  componentId: string;
+  netId: string;
+  pin: string;
+  pinGroup: string;
 }
 
 export interface SideView {
@@ -78,10 +89,20 @@ export interface ComparisonResult {
   /** Nearest divergent node by WL fingerprint, used for the hover trace only. */
   sourceNearest: Map<string, string>;
   targetNearest: Map<string, string>;
+  /** Nodes without any counterpart after best-effort alignment. */
   divergentSource: number;
   divergentTarget: number;
   divergentTotal: number;
+  /** Exact WL-verified pairs. */
   verifiedPairs: number;
+  /** All pairs in the best-effort node alignment. */
+  alignedPairs: number;
+  /** Aligned pairs that are not exact, but are not touched by a differing edge. */
+  nearPairs: number;
+  /** Aligned pairs touched by at least one differing connection. */
+  diffPairs: number;
+  /** Edges that exist on one side but have no counterpart under the alignment. */
+  edgeDiffs: EdgeDiff[];
   contextSource: number;
   contextTarget: number;
   vf2Mode: Vf2Mode | null;
@@ -101,10 +122,6 @@ export interface ComparisonResult {
 interface WLDiffResult {
   sourceToTarget: Map<string, string>;
   targetToSource: Map<string, string>;
-  sourceStatus: Map<string, NodeStatus>;
-  targetStatus: Map<string, NodeStatus>;
-  sourceEdgeStatus: Map<string, EdgeStatus>;
-  targetEdgeStatus: Map<string, EdgeStatus>;
   sourceNearest: Map<string, string>;
   targetNearest: Map<string, string>;
 }
@@ -213,11 +230,6 @@ function computeWLDiff(
   targetWL: WLMap,
   options: MatchOptions,
 ): WLDiffResult {
-  const sourceStatus = new Map<string, NodeStatus>();
-  const targetStatus = new Map<string, NodeStatus>();
-  for (const node of sourceGraph.nodes) sourceStatus.set(node.id, 'divergent');
-  for (const node of targetGraph.nodes) targetStatus.set(node.id, 'divergent');
-
   const sourceGroups = groupNodesByWL(sourceGraph, sourceWL);
   const targetGroups = groupNodesByWL(targetGraph, targetWL);
 
@@ -225,7 +237,7 @@ function computeWLDiff(
   const targetToSource = new Map<string, string>();
 
   // Multiset subtraction: pair equal final WL hashes one-to-one, in canonical
-  // node order. Leftover nodes on either side stay DIVERGENT.
+  // node order. Leftover nodes are left for best-effort alignment later.
   for (const [key, sNodes] of sourceGroups) {
     const tNodes = targetGroups.get(key);
     if (!tNodes) continue;
@@ -235,56 +247,22 @@ function computeWLDiff(
       const t = tNodes[i];
       sourceToTarget.set(s.id, t.id);
       targetToSource.set(t.id, s.id);
-      sourceStatus.set(s.id, 'verified');
-      targetStatus.set(t.id, 'verified');
     }
   }
 
-  // Edges are verified only when both endpoints are paired AND the counterpart
-  // edge exists with the same effective pin group. Pin spelling itself may
-  // differ when passive symmetry is on.
-  const sourceEdgeStatus = new Map<string, EdgeStatus>();
-  const targetEdgeStatus = new Map<string, EdgeStatus>();
-  for (const edge of sourceGraph.edges) sourceEdgeStatus.set(edge.id, 'divergent');
-  for (const edge of targetGraph.edges) targetEdgeStatus.set(edge.id, 'divergent');
-
-  const targetBuckets = new Map<string, string[]>();
-  for (const edge of targetGraph.edges) {
-    const key = `${edge.compId}|${edge.netId}|${edge.pinGroup}`;
-    const bucket = targetBuckets.get(key);
-    if (bucket) bucket.push(edge.id);
-    else targetBuckets.set(key, [edge.id]);
-  }
-
-  for (const edge of sourceGraph.edges) {
-    const targetComp = sourceToTarget.get(edge.compId);
-    const targetNet = sourceToTarget.get(edge.netId);
-    if (!targetComp || !targetNet) continue;
-    const bucket = targetBuckets.get(`${targetComp}|${targetNet}|${edge.pinGroup}`);
-    const targetEdgeId = bucket?.shift();
-    if (targetEdgeId) {
-      sourceEdgeStatus.set(edge.id, 'verified');
-      targetEdgeStatus.set(targetEdgeId, 'verified');
-    }
-  }
-
-  const sourceDivergent = sourceGraph.nodes.filter((node) => sourceStatus.get(node.id) === 'divergent');
-  const targetDivergent = targetGraph.nodes.filter((node) => targetStatus.get(node.id) === 'divergent');
+  const unmatchedSource = sourceGraph.nodes.filter((node) => !sourceToTarget.has(node.id));
+  const unmatchedTarget = targetGraph.nodes.filter((node) => !targetToSource.has(node.id));
 
   // Nearest-candidate lookup searches every node on the other side. A missing
-  // capacitor may have no divergent capacitor opposite it, but a verified one
+  // capacitor may have no unmatched capacitor opposite it, but a verified one
   // can still be the closest structural candidate. The UI labels this result as
   // "nearest", never as a verified counterpart.
-  const sourceNearest = findNearest(sourceDivergent, sourceWL, targetGraph.nodes, targetWL, options);
-  const targetNearest = findNearest(targetDivergent, targetWL, sourceGraph.nodes, sourceWL, options);
+  const sourceNearest = findNearest(unmatchedSource, sourceWL, targetGraph.nodes, targetWL, options);
+  const targetNearest = findNearest(unmatchedTarget, targetWL, sourceGraph.nodes, sourceWL, options);
 
   return {
     sourceToTarget,
     targetToSource,
-    sourceStatus,
-    targetStatus,
-    sourceEdgeStatus,
-    targetEdgeStatus,
     sourceNearest,
     targetNearest,
   };
@@ -312,7 +290,7 @@ function pairEdgesForMapping(
   const sourceEdgeStatus = new Map<string, EdgeStatus>();
   const targetEdgeStatus = new Map<string, EdgeStatus>();
   for (const edge of sourceGraph.edges) sourceEdgeStatus.set(edge.id, 'context');
-  for (const edge of targetGraph.edges) targetEdgeStatus.set(edge.id, 'divergent');
+  for (const edge of targetGraph.edges) targetEdgeStatus.set(edge.id, 'diff');
 
   const sourceBuckets = new Map<string, string[]>();
   for (const edge of sourceGraph.edges) {
@@ -404,7 +382,7 @@ function buildSideView(
     targetId: edge.netId,
     pin: edge.pin,
     pinGroup: edge.pinGroup,
-    status: edgeStatus.get(edge.id) ?? 'divergent',
+    status: edgeStatus.get(edge.id) ?? 'diff',
   }));
 
   return {
@@ -517,6 +495,11 @@ function movePinToNet(
   };
 }
 
+interface SingleFixMatch {
+  fix: SinglePinFix;
+  targetToSource: Map<string, string>;
+}
+
 function findSingleFixOnSide(
   side: Side,
   editNetlist: CanonicalNetlist,
@@ -524,7 +507,7 @@ function findSingleFixOnSide(
   otherGraph: MatchGraph,
   otherWL: WLMap,
   options: MatchOptions,
-): SinglePinFix | null {
+): SingleFixMatch | null {
   if (editGraph.nodes.length !== otherGraph.nodes.length) return null;
   if (editGraph.edges.length !== otherGraph.edges.length) return null;
 
@@ -575,14 +558,17 @@ function findSingleFixOnSide(
 
           const componentNode = editGraph.nodeById.get(edge.compId);
           return {
-            side,
-            componentId: edge.compId,
-            componentRawRef: componentNode?.component?.rawRef ?? componentNode?.component?.id ?? edge.compId,
-            pin: edge.pin,
-            fromNetId: fromNet.id,
-            toNetId: toNet.id,
-            fromNetLabel: fixNetLabel(editGraph, fromNet.id),
-            toNetLabel: fixNetLabel(editGraph, toNet.id),
+            fix: {
+              side,
+              componentId: edge.compId,
+              componentRawRef: componentNode?.component?.rawRef ?? componentNode?.component?.id ?? edge.compId,
+              pin: edge.pin,
+              fromNetId: fromNet.id,
+              toNetId: toNet.id,
+              fromNetLabel: fixNetLabel(editGraph, fromNet.id),
+              toNetLabel: fixNetLabel(editGraph, toNet.id),
+            },
+            targetToSource: new Map(vf2.mapping),
           };
         }
       }
@@ -599,9 +585,288 @@ function findSingleFix(
   sourceWL: WLMap,
   targetWL: WLMap,
   options: MatchOptions,
-): SinglePinFix | null {
+): SingleFixMatch | null {
   return findSingleFixOnSide('target', targetNetlist, targetGraph, sourceGraph, sourceWL, options)
     ?? findSingleFixOnSide('source', sourceNetlist, sourceGraph, targetGraph, targetWL, options);
+}
+
+interface AlignmentEdgePairing {
+  matchedSource: Set<string>;
+  matchedTarget: Set<string>;
+  unmatchedSource: MatchGraphEdge[];
+  unmatchedTarget: MatchGraphEdge[];
+}
+
+function neighborTypeOverlap(
+  sourceNode: MatchGraphNode,
+  targetNode: MatchGraphNode,
+  sourceGraph: MatchGraph,
+  targetGraph: MatchGraph,
+): number {
+  const sourceTypes: string[] = [];
+  for (const edge of sourceGraph.incident.get(sourceNode.id) ?? []) {
+    const neighbor = sourceGraph.nodeById.get(edge.neighborId);
+    if (neighbor?.kind === 'component') sourceTypes.push(neighbor.typeKey);
+  }
+  const targetTypes: string[] = [];
+  for (const edge of targetGraph.incident.get(targetNode.id) ?? []) {
+    const neighbor = targetGraph.nodeById.get(edge.neighborId);
+    if (neighbor?.kind === 'component') targetTypes.push(neighbor.typeKey);
+  }
+  sourceTypes.sort();
+  targetTypes.sort();
+  const overlap = multisetOverlap(sourceTypes, targetTypes);
+  const union = sourceTypes.length + targetTypes.length - overlap;
+  return union > 0 ? overlap / union : 0;
+}
+
+function alignmentScore(
+  sourceNode: MatchGraphNode,
+  sourceRecord: WLRecord,
+  targetNode: MatchGraphNode,
+  targetRecord: WLRecord,
+  options: MatchOptions,
+  sourceGraph: MatchGraph,
+  targetGraph: MatchGraph,
+): number {
+  if (!nodeBaseCompatible(sourceNode, targetNode, options)) return -Infinity;
+  let score = nearestScore(sourceNode, sourceRecord, targetNode, targetRecord, options);
+  if (!Number.isFinite(score)) return -Infinity;
+  if (sourceNode.kind === 'net') {
+    if (sourceNode.rawLabelKey && sourceNode.rawLabelKey === targetNode.rawLabelKey) score += 4;
+    score += 6 * neighborTypeOverlap(sourceNode, targetNode, sourceGraph, targetGraph);
+  }
+  return score;
+}
+
+/**
+ * Pair leftover nodes for display after exact matching fails. Exact WL pairs
+ * are kept first; remaining nodes are paired greedily by label compatibility,
+ * structural similarity and neighbor type overlap. These pairs are explicitly
+ * marked as near matches, never as verified.
+ */
+function buildBestAlignment(
+  exactSourceToTarget: Map<string, string>,
+  sourceGraph: MatchGraph,
+  targetGraph: MatchGraph,
+  sourceWL: WLMap,
+  targetWL: WLMap,
+  options: MatchOptions,
+): Map<string, string> {
+  const targetToSource = new Map<string, string>();
+  const usedSource = new Set<string>();
+  const usedTarget = new Set<string>();
+
+  for (const [sourceId, targetId] of exactSourceToTarget) {
+    if (!sourceGraph.nodeById.has(sourceId) || !targetGraph.nodeById.has(targetId)) continue;
+    targetToSource.set(targetId, sourceId);
+    usedSource.add(sourceId);
+    usedTarget.add(targetId);
+  }
+
+  const candidates: Array<{ source: MatchGraphNode; target: MatchGraphNode; score: number }> = [];
+  for (const sourceNode of sourceGraph.nodes) {
+    if (usedSource.has(sourceNode.id)) continue;
+    const sourceRecord = sourceWL.get(sourceNode.id) as WLRecord;
+    for (const targetNode of targetGraph.nodes) {
+      if (usedTarget.has(targetNode.id)) continue;
+      const targetRecord = targetWL.get(targetNode.id) as WLRecord;
+      const score = alignmentScore(sourceNode, sourceRecord, targetNode, targetRecord, options, sourceGraph, targetGraph);
+      if (!Number.isFinite(score)) continue;
+      const threshold = sourceNode.kind === 'component' ? 6 : 3;
+      if (score >= threshold) candidates.push({ source: sourceNode, target: targetNode, score });
+    }
+  }
+  candidates.sort((a, b) => (
+    b.score - a.score
+    || a.source.canonicalIndex - b.source.canonicalIndex
+    || a.target.canonicalIndex - b.target.canonicalIndex
+  ));
+
+  for (const candidate of candidates) {
+    if (usedSource.has(candidate.source.id) || usedTarget.has(candidate.target.id)) continue;
+    targetToSource.set(candidate.target.id, candidate.source.id);
+    usedSource.add(candidate.source.id);
+    usedTarget.add(candidate.target.id);
+  }
+  return targetToSource;
+}
+
+function pairEdgesForAlignment(
+  sourceGraph: MatchGraph,
+  targetGraph: MatchGraph,
+  targetToSource: Map<string, string>,
+): AlignmentEdgePairing {
+  const sourceBuckets = new Map<string, string[]>();
+  for (const edge of sourceGraph.edges) {
+    const key = `${edge.compId}|${edge.netId}|${edge.pinGroup}`;
+    const bucket = sourceBuckets.get(key);
+    if (bucket) bucket.push(edge.id);
+    else sourceBuckets.set(key, [edge.id]);
+  }
+
+  const matchedSource = new Set<string>();
+  const matchedTarget = new Set<string>();
+  for (const targetEdge of targetGraph.edges) {
+    const sourceComp = targetToSource.get(targetEdge.compId);
+    const sourceNet = targetToSource.get(targetEdge.netId);
+    if (!sourceComp || !sourceNet) continue;
+    const bucket = sourceBuckets.get(`${sourceComp}|${sourceNet}|${targetEdge.pinGroup}`);
+    const sourceEdgeId = bucket?.shift();
+    if (!sourceEdgeId) continue;
+    matchedSource.add(sourceEdgeId);
+    matchedTarget.add(targetEdge.id);
+  }
+
+  return {
+    matchedSource,
+    matchedTarget,
+    unmatchedSource: sourceGraph.edges.filter((edge) => !matchedSource.has(edge.id)),
+    unmatchedTarget: targetGraph.edges.filter((edge) => !matchedTarget.has(edge.id)),
+  };
+}
+
+interface MismatchAlignment {
+  sourceToTarget: Map<string, string>;
+  targetToSource: Map<string, string>;
+  sourceStatus: Map<string, NodeStatus>;
+  targetStatus: Map<string, NodeStatus>;
+  sourceEdgeStatus: Map<string, EdgeStatus>;
+  targetEdgeStatus: Map<string, EdgeStatus>;
+  sourceNearest: Map<string, string>;
+  targetNearest: Map<string, string>;
+  edgeDiffs: EdgeDiff[];
+  alignedPairs: number;
+  verifiedPairs: number;
+  nearPairs: number;
+  diffPairs: number;
+  divergentSource: number;
+  divergentTarget: number;
+}
+
+function buildMismatchAlignment(
+  sourceGraph: MatchGraph,
+  targetGraph: MatchGraph,
+  sourceWL: WLMap,
+  targetWL: WLMap,
+  options: MatchOptions,
+  strictDiff: WLDiffResult,
+  fixMatch: SingleFixMatch | null,
+): MismatchAlignment {
+  const targetToSource = fixMatch
+    ? new Map(fixMatch.targetToSource)
+    : buildBestAlignment(strictDiff.sourceToTarget, sourceGraph, targetGraph, sourceWL, targetWL, options);
+  const sourceToTarget = new Map<string, string>();
+  for (const [targetId, sourceId] of targetToSource) sourceToTarget.set(sourceId, targetId);
+
+  const edgePairing = pairEdgesForAlignment(sourceGraph, targetGraph, targetToSource);
+  const diffSourceNodes = new Set<string>();
+  const diffTargetNodes = new Set<string>();
+  for (const edge of edgePairing.unmatchedSource) {
+    diffSourceNodes.add(edge.compId);
+    diffSourceNodes.add(edge.netId);
+  }
+  for (const edge of edgePairing.unmatchedTarget) {
+    diffTargetNodes.add(edge.compId);
+    diffTargetNodes.add(edge.netId);
+  }
+  for (const [sourceId, targetId] of sourceToTarget) {
+    if (diffSourceNodes.has(sourceId) || diffTargetNodes.has(targetId)) {
+      diffSourceNodes.add(sourceId);
+      diffTargetNodes.add(targetId);
+    }
+  }
+
+  const sourceStatus = new Map<string, NodeStatus>();
+  const targetStatus = new Map<string, NodeStatus>();
+  for (const node of sourceGraph.nodes) {
+    const targetId = sourceToTarget.get(node.id);
+    if (!targetId) sourceStatus.set(node.id, 'divergent');
+    else if (diffSourceNodes.has(node.id)) sourceStatus.set(node.id, 'diff');
+    else if (strictDiff.sourceToTarget.get(node.id) === targetId) sourceStatus.set(node.id, 'verified');
+    else sourceStatus.set(node.id, 'near');
+  }
+  for (const node of targetGraph.nodes) {
+    const sourceId = targetToSource.get(node.id);
+    if (!sourceId) targetStatus.set(node.id, 'divergent');
+    else if (diffTargetNodes.has(node.id)) targetStatus.set(node.id, 'diff');
+    else if (strictDiff.targetToSource.get(node.id) === sourceId) targetStatus.set(node.id, 'verified');
+    else targetStatus.set(node.id, 'near');
+  }
+
+  const sourceEdgeStatus = new Map<string, EdgeStatus>();
+  const targetEdgeStatus = new Map<string, EdgeStatus>();
+  for (const edge of sourceGraph.edges) {
+    if (!edgePairing.matchedSource.has(edge.id)) {
+      sourceEdgeStatus.set(edge.id, 'diff');
+    } else if (sourceStatus.get(edge.compId) === 'verified' && sourceStatus.get(edge.netId) === 'verified') {
+      sourceEdgeStatus.set(edge.id, 'verified');
+    } else {
+      sourceEdgeStatus.set(edge.id, 'near');
+    }
+  }
+  for (const edge of targetGraph.edges) {
+    if (!edgePairing.matchedTarget.has(edge.id)) {
+      targetEdgeStatus.set(edge.id, 'diff');
+    } else if (targetStatus.get(edge.compId) === 'verified' && targetStatus.get(edge.netId) === 'verified') {
+      targetEdgeStatus.set(edge.id, 'verified');
+    } else {
+      targetEdgeStatus.set(edge.id, 'near');
+    }
+  }
+
+  let verifiedPairs = 0;
+  let nearPairs = 0;
+  let diffPairs = 0;
+  let divergentSource = 0;
+  let divergentTarget = 0;
+  for (const node of sourceGraph.nodes) {
+    const status = sourceStatus.get(node.id);
+    if (status === 'verified') verifiedPairs += 1;
+    else if (status === 'near') nearPairs += 1;
+    else if (status === 'diff') diffPairs += 1;
+    else if (status === 'divergent') divergentSource += 1;
+  }
+  for (const node of targetGraph.nodes) {
+    if (targetStatus.get(node.id) === 'divergent') divergentTarget += 1;
+  }
+
+  const edgeDiffs: EdgeDiff[] = [
+    ...edgePairing.unmatchedSource.map((edge) => ({
+      side: 'source' as const,
+      edgeId: edge.id,
+      componentId: edge.compId,
+      netId: edge.netId,
+      pin: edge.pin,
+      pinGroup: edge.pinGroup,
+    })),
+    ...edgePairing.unmatchedTarget.map((edge) => ({
+      side: 'target' as const,
+      edgeId: edge.id,
+      componentId: edge.compId,
+      netId: edge.netId,
+      pin: edge.pin,
+      pinGroup: edge.pinGroup,
+    })),
+  ];
+
+  return {
+    sourceToTarget,
+    targetToSource,
+    sourceStatus,
+    targetStatus,
+    sourceEdgeStatus,
+    targetEdgeStatus,
+    sourceNearest: strictDiff.sourceNearest,
+    targetNearest: strictDiff.targetNearest,
+    edgeDiffs,
+    alignedPairs: sourceToTarget.size,
+    verifiedPairs,
+    nearPairs,
+    diffPairs,
+    divergentSource,
+    divergentTarget,
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -652,6 +917,10 @@ export function compareNetlists(
       divergentTarget: 0,
       divergentTotal: 0,
       verifiedPairs: 0,
+      alignedPairs: 0,
+      nearPairs: 0,
+      diffPairs: 0,
+      edgeDiffs: [],
       contextSource: sourceNodes,
       contextTarget: targetNodes,
       vf2Mode: null,
@@ -715,6 +984,10 @@ export function compareNetlists(
         divergentTarget: 0,
         divergentTotal: 0,
         verifiedPairs: targetToSource.size,
+        alignedPairs: targetToSource.size,
+        nearPairs: 0,
+        diffPairs: 0,
+        edgeDiffs: [],
         contextSource: sourceGraph.nodes.length - targetToSource.size,
         contextTarget: 0,
         vf2Mode: mode,
@@ -728,42 +1001,43 @@ export function compareNetlists(
     vf2Result = { ...vf2Result, matched: false, reason: 'Edge pairing failed after node mapping.' };
   }
 
-  // Exact/subgraph match failed: run 1-WL multiset subtraction for the diff.
+  // Exact/subgraph match failed: compute exact WL pairs, then align the rest
+  // for display so one wrong connection does not mark the whole graph red.
   const diff = computeWLDiff(sourceGraph, targetGraph, sourceWL, targetWL, options);
-  const singleFix = mode === 'iso'
+  const singleFixMatch = mode === 'iso'
     ? findSingleFix(sourceNetlist, targetNetlist, sourceGraph, targetGraph, sourceWL, targetWL, options)
     : null;
-  const source = buildSideView('source', sourceNetlist, sourceGraph, sourceWL, diff.sourceStatus, diff.sourceEdgeStatus);
-  const target = buildSideView('target', targetNetlist, targetGraph, targetWL, diff.targetStatus, diff.targetEdgeStatus);
-
-  let divergentSource = 0;
-  let divergentTarget = 0;
-  for (const status of diff.sourceStatus.values()) if (status === 'divergent') divergentSource += 1;
-  for (const status of diff.targetStatus.values()) if (status === 'divergent') divergentTarget += 1;
+  const alignment = buildMismatchAlignment(sourceGraph, targetGraph, sourceWL, targetWL, options, diff, singleFixMatch);
+  const source = buildSideView('source', sourceNetlist, sourceGraph, sourceWL, alignment.sourceStatus, alignment.sourceEdgeStatus);
+  const target = buildSideView('target', targetNetlist, targetGraph, targetWL, alignment.targetStatus, alignment.targetEdgeStatus);
 
   return {
     status: 'mismatch',
     options,
     source,
     target,
-    sourceToTarget: diff.sourceToTarget,
-    targetToSource: diff.targetToSource,
-    sourceNearest: diff.sourceNearest,
-    targetNearest: diff.targetNearest,
-    divergentSource,
-    divergentTarget,
-    divergentTotal: divergentSource + divergentTarget,
-    verifiedPairs: diff.sourceToTarget.size,
+    sourceToTarget: alignment.sourceToTarget,
+    targetToSource: alignment.targetToSource,
+    sourceNearest: alignment.sourceNearest,
+    targetNearest: alignment.targetNearest,
+    divergentSource: alignment.divergentSource,
+    divergentTarget: alignment.divergentTarget,
+    divergentTotal: alignment.divergentSource + alignment.divergentTarget,
+    verifiedPairs: alignment.verifiedPairs,
+    alignedPairs: alignment.alignedPairs,
+    nearPairs: alignment.nearPairs,
+    diffPairs: alignment.diffPairs,
+    edgeDiffs: alignment.edgeDiffs,
     contextSource: 0,
     contextTarget: 0,
     vf2Mode: mode,
     vf2Matched: false,
     vf2Steps: vf2Result.steps,
     ...(vf2Result.reason ? { vf2Reason: vf2Result.reason } : {}),
-    ...(singleFix ? { singleFix } : {}),
+    ...(singleFixMatch ? { singleFix: singleFixMatch.fix } : {}),
     engineNote: (vf2Result.steps === 0
-      ? `VF2 ${mode} precheck rejected → 1-WL ×3 diff`
-      : `VF2 ${mode} probe · ${vf2Result.steps} step${vf2Result.steps === 1 ? '' : 's'} → 1-WL ×3 diff`) + normalizationNote,
+      ? `VF2 ${mode} precheck rejected → 1-WL ×3 diff · best alignment`
+      : `VF2 ${mode} probe · ${vf2Result.steps} step${vf2Result.steps === 1 ? '' : 's'} → 1-WL ×3 diff · best alignment`) + normalizationNote,
     wl,
   };
 }

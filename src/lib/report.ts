@@ -26,8 +26,16 @@ export function statusHeadline(comparison: ComparisonResult): string {
     case 'subgraph':
       return 'SUBGRAPH MATCH';
     case 'mismatch': {
-      const suffix = comparison.divergentTotal === 1 ? 'NODE' : 'NODES';
-      return `TOPOLOGY MISMATCH — ${comparison.divergentTotal} DIVERGENT ${suffix}`;
+      if (comparison.singleFix) return 'TOPOLOGY MISMATCH — 1 PIN DIFFERENCE';
+      if (comparison.divergentTotal > 0) {
+        const suffix = comparison.divergentTotal === 1 ? 'NODE' : 'NODES';
+        return `TOPOLOGY MISMATCH — ${comparison.divergentTotal} UNMATCHED ${suffix}`;
+      }
+      if (comparison.edgeDiffs.length > 0) {
+        const suffix = comparison.edgeDiffs.length === 1 ? 'CONNECTION DIFFERENCE' : 'CONNECTION DIFFERENCES';
+        return `TOPOLOGY MISMATCH — ${comparison.edgeDiffs.length} ${suffix}`;
+      }
+      return 'TOPOLOGY MISMATCH';
     }
     default:
       return 'AWAITING NETLISTS';
@@ -68,8 +76,19 @@ function summaryParagraph(comparison: ComparisonResult): string {
     case 'subgraph':
       return `Sub-assembly mode: every Target node and edge embeds in the Source. ${comparison.verifiedPairs} Target nodes were paired; ${comparison.contextSource} Source node${comparison.contextSource === 1 ? '' : 's'} remain as unused context.`;
     case 'mismatch': {
-      const fix = comparison.singleFix ? ` Near match: ${singleFixSentence(comparison)} This makes the graphs isomorphic.` : '';
-      return `Exact VF2 matching failed. Three rounds of 1-WL colour refinement were subtracted as multisets: ${comparison.verifiedPairs} pair${comparison.verifiedPairs === 1 ? '' : 's'} share a final fingerprint, while ${comparison.divergentSource} Source and ${comparison.divergentTarget} Target nodes remain divergent.${fix}`;
+      const parts = [
+        `Exact VF2 matching failed. Best-effort alignment pairs ${comparison.alignedPairs} nodes: ${comparison.verifiedPairs} exact WL-verified pair${comparison.verifiedPairs === 1 ? '' : 's'} and ${comparison.nearPairs} near-match pair${comparison.nearPairs === 1 ? '' : 's'}.`,
+      ];
+      if (comparison.diffPairs > 0) {
+        parts.push(`${comparison.diffPairs} pair${comparison.diffPairs === 1 ? '' : 's'} touch differing connections.`);
+      }
+      if (comparison.divergentTotal > 0) {
+        parts.push(`${comparison.divergentSource} Source and ${comparison.divergentTarget} Target nodes remain unmatched.`);
+      }
+      if (comparison.singleFix) {
+        parts.push(`Near match: ${singleFixSentence(comparison)} This makes the graphs isomorphic.`);
+      }
+      return parts.join(' ');
     }
     default:
       return 'Both sides need at least one parsed component-net connection before a comparison can run.';
@@ -130,13 +149,19 @@ export function buildDiffReport(
   lines.push(`| Nets | ${comparison.source.netCount} | ${comparison.target.netCount} |`);
   lines.push(`| Graph nodes | ${comparison.source.nodeCount} | ${comparison.target.nodeCount} |`);
   lines.push(`| Graph edges | ${comparison.source.edgeCount} | ${comparison.target.edgeCount} |`);
-  lines.push(`| Verified nodes | ${comparison.source.nodeCount - comparison.divergentSource - comparison.contextSource} | ${comparison.target.nodeCount - comparison.divergentTarget - comparison.contextTarget} |`);
-  lines.push(`| Divergent nodes | ${comparison.divergentSource} | ${comparison.divergentTarget} |`);
+  lines.push(`| Aligned node pairs | ${comparison.alignedPairs} | ${comparison.alignedPairs} |`);
+  lines.push(`| Exact verified pairs | ${comparison.verifiedPairs} | ${comparison.verifiedPairs} |`);
+  lines.push(`| Near-match pairs | ${comparison.nearPairs} | ${comparison.nearPairs} |`);
+  lines.push(`| Pairs touching differences | ${comparison.diffPairs} | ${comparison.diffPairs} |`);
+  lines.push(`| Unmatched nodes | ${comparison.divergentSource} | ${comparison.divergentTarget} |`);
   lines.push(`| Context nodes | ${comparison.contextSource} | ${comparison.contextTarget} |`);
   lines.push('');
   lines.push(`- **Engine:** ${comparison.engineNote}`);
-  lines.push(`- **Verified counterpart pairs:** ${comparison.verifiedPairs}`);
-  lines.push(`- **Divergent nodes total (both sides):** ${comparison.divergentTotal}`);
+  lines.push(`- **Aligned node pairs:** ${comparison.alignedPairs}`);
+  lines.push(`- **Exact verified counterpart pairs:** ${comparison.verifiedPairs}`);
+  if (comparison.nearPairs > 0) lines.push(`- **Near-match pairs:** ${comparison.nearPairs}`);
+  if (comparison.diffPairs > 0) lines.push(`- **Pairs touching differing connections:** ${comparison.diffPairs}`);
+  lines.push(`- **Unmatched nodes total (both sides):** ${comparison.divergentTotal}`);
   if (comparison.singleFix) {
     lines.push(`- **Suggested single-pin fix:** ${singleFixSentence(comparison)} This would make the graphs isomorphic.`);
   }
@@ -145,10 +170,21 @@ export function buildDiffReport(
 
   // Mapping table.
   const pairs = [...comparison.sourceToTarget.entries()];
-  lines.push(comparison.status === 'mismatch' ? '## WL-verified pairs' : '## Verified node mapping');
+  const isMismatch = comparison.status === 'mismatch';
+  lines.push(isMismatch ? '## Aligned node pairs' : '## Verified node mapping');
   lines.push('');
   if (pairs.length === 0) {
-    lines.push('_No verified pairs._');
+    lines.push('_No aligned pairs._');
+  } else if (isMismatch) {
+    lines.push('| Source node | Source label | Target node | Target label | Status | WL hash (round 3) |');
+    lines.push('| --- | --- | --- | --- | --- | --- |');
+    for (const [sourceId, targetId] of pairs) {
+      const sourceNode = comparison.source.nodeById.get(sourceId);
+      const targetNode = comparison.target.nodeById.get(targetId);
+      lines.push(
+        `| ${mdCell(sourceNode?.id ?? sourceId)} | ${mdCell(nodeLabel(sourceNode))} | ${mdCell(targetNode?.id ?? targetId)} | ${mdCell(nodeLabel(targetNode))} | ${sourceNode?.status ?? '—'} | \`${sourceNode?.wl?.r3 ?? '—'}\` |`,
+      );
+    }
   } else {
     lines.push('| Source node | Source label | Target node | Target label | WL hash (round 3) |');
     lines.push('| --- | --- | --- | --- | --- |');
@@ -162,16 +198,16 @@ export function buildDiffReport(
   }
   lines.push('');
 
-  if (comparison.status === 'mismatch') {
-    lines.push('## Divergent nodes');
+  if (isMismatch) {
+    lines.push('## Unmatched nodes');
     lines.push('');
-    lines.push('Nodes with equal 3-round WL fingerprints are tagged VERIFIED. Nodes left unmatched after multiset subtraction are DIVERGENT; the nearest candidate is shown only as a hover/diff aid.');
+    lines.push('Best-effort alignment pairs corresponding nodes unless their labels conflict or their structure is too different. Nodes still left without a counterpart are UNMATCHED; the nearest candidate is shown only as a hover/diff aid.');
     lines.push('');
 
     const sourceDivergent = comparison.source.nodes.filter((node) => node.status === 'divergent');
     const targetDivergent = comparison.target.nodes.filter((node) => node.status === 'divergent');
 
-    lines.push(`### Source / Schematic — ${sourceDivergent.length} divergent`);
+    lines.push(`### Source / Schematic — ${sourceDivergent.length} unmatched`);
     lines.push('');
     if (sourceDivergent.length === 0) {
       lines.push('_None._');
@@ -189,7 +225,7 @@ export function buildDiffReport(
     }
     lines.push('');
 
-    lines.push(`### Target / Layout — ${targetDivergent.length} divergent`);
+    lines.push(`### Target / Layout — ${targetDivergent.length} unmatched`);
     lines.push('');
     if (targetDivergent.length === 0) {
       lines.push('_None._');
@@ -206,6 +242,24 @@ export function buildDiffReport(
       }
     }
     lines.push('');
+
+    if (comparison.edgeDiffs.length > 0) {
+      lines.push('## Differing connections');
+      lines.push('');
+      lines.push('These edges have no counterpart under the best-effort alignment. One wrong pin usually appears as one missing edge and one extra edge.');
+      lines.push('');
+      lines.push('| Side | Component | Pin | Net | Pin class |');
+      lines.push('| --- | --- | --- | --- | --- |');
+      for (const edge of comparison.edgeDiffs) {
+        const view = comparison[edge.side];
+        const comp = view.nodeById.get(edge.componentId);
+        const net = view.nodeById.get(edge.netId);
+        lines.push(
+          `| ${edge.side === 'source' ? 'Source' : 'Target'} | ${mdCell(nodeRef(comp))} | ${mdCell(edge.pin)} | ${mdCell(nodeRef(net))} | ${mdCell(edge.pinGroup)} |`,
+        );
+      }
+      lines.push('');
+    }
   }
 
   if (comparison.contextSource > 0 || comparison.contextTarget > 0) {
