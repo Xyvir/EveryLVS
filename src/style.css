@@ -772,7 +772,7 @@ html[data-theme='light'] .icon-moon {
   color: var(--hl-color, var(--accent));
   font-weight: 700;
   background: color-mix(in srgb, var(--hl-color, var(--accent)) 12%, transparent);
-  box-shadow: inset 2px 0 0 var(--hl-color, var(--accent));
+  box-shadow: var(--hl-shadows, inset 2px 0 0 var(--hl-color, var(--accent)));
 }
 
 .gutter-line.has-warning {
@@ -831,7 +831,7 @@ html[data-theme='light'] .icon-moon {
     color-mix(in srgb, var(--hl-color, var(--accent)) 10%, transparent) 58%,
     transparent 100%
   );
-  box-shadow: inset 2px 0 0 var(--hl-color, var(--accent));
+  box-shadow: var(--hl-shadows, inset 2px 0 0 var(--hl-color, var(--accent)));
 }
 
 .code-input {

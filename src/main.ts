@@ -81,6 +81,11 @@ interface GraphCtx {
 
 type TraceRelation = 'matched' | 'nearest' | 'none';
 
+interface PairColorMaps {
+  source: Map<string, string>;
+  target: Map<string, string>;
+}
+
 const state = {
   options: { ...DEFAULT_OPTIONS } as MatchOptions,
   text: {
@@ -197,17 +202,24 @@ function setEditorText(side: Side, text: string): void {
   editor.textarea.scrollTop = 0;
   editor.textarea.scrollLeft = 0;
   syncEditorScroll(editor);
-  setEditorHighlights(editor, []);
+  setEditorHighlights(editor, new Map());
 }
 
-function setEditorHighlights(editor: EditorCtx, lines: number[], accent?: string): void {
-  const wanted = new Set(lines);
-  const color = accent ?? '';
-  editor.codeLayer.style.setProperty('--hl-color', color);
-  editor.gutterLayer.style.setProperty('--hl-color', color);
+function setEditorHighlights(editor: EditorCtx, lineColors: Map<number, string[]>): void {
   const apply = (line: HTMLElement): void => {
+    const colors = lineColors.get(Number(line.dataset.line)) ?? [];
     line.classList.remove('hl-inspected', 'hl-counterpart');
-    line.classList.toggle('hl', wanted.has(Number(line.dataset.line)));
+    line.classList.toggle('hl', colors.length > 0);
+    if (colors.length > 0) {
+      line.style.setProperty('--hl-color', colors[0]);
+      line.style.setProperty(
+        '--hl-shadows',
+        colors.map((color, index) => `inset ${(index + 1) * 2}px 0 0 ${color}`).join(', '),
+      );
+    } else {
+      line.style.removeProperty('--hl-color');
+      line.style.removeProperty('--hl-shadows');
+    }
   };
   editor.codeLayer.querySelectorAll<HTMLElement>('.code-line').forEach(apply);
   editor.gutterLayer.querySelectorAll<HTMLElement>('.gutter-line').forEach(apply);
@@ -454,7 +466,7 @@ function statusAccent(status: NodeStatus, theme: Theme): string {
  * decides the indices, so changing the source text order does not reshuffle
  * the colours. Both sides of a pair receive the same colour.
  */
-function buildPairColors(comparison: ComparisonResult, theme: Theme): { source: Map<string, string>; target: Map<string, string> } {
+function buildPairColors(comparison: ComparisonResult, theme: Theme): PairColorMaps {
   const palette = buildPalette(theme);
   const rank = new Map(comparison.source.canonicalOrder.map((id, index) => [id, index]));
   const verified = comparison.source.nodes
@@ -570,20 +582,57 @@ function shortNodeLabel(node: NodeView | undefined): string {
   return node.rawLabel ?? `Net ${node.id.replace(/^N/, '')}`;
 }
 
-function relatedLineRefs(comparison: ComparisonResult | null, side: Side, id: string): number[] {
-  if (!comparison) return [];
+function nodeAccent(node: NodeView, side: Side, pairColors: PairColorMaps | null, theme: Theme): string {
+  if (node.status === 'verified') {
+    return pairColors?.[side].get(node.id) ?? statusAccent('verified', theme);
+  }
+  return statusAccent(node.status, theme);
+}
+
+/**
+ * Give each editor line the colour of the highlighted node that owns it.
+ * The selected node wins, then related nodes in canonical order. This lets
+ * a pink component keep its own line pink while its yellow and red nets
+ * colour the other lines.
+ */
+function highlightedLineColors(
+  comparison: ComparisonResult | null,
+  side: Side,
+  primaryId: string | null,
+  pairColors: PairColorMaps | null,
+  theme: Theme,
+): Map<number, string[]> {
+  const result = new Map<number, string[]>();
+  if (!comparison || !primaryId) return result;
   const view = comparison[side];
-  const ids = new Set<string>([id]);
+  const primary = view.nodeById.get(primaryId);
+  if (!primary) return result;
+
+  const rank = new Map(view.canonicalOrder.map((id, index) => [id, index]));
+  const relatedIds = new Set<string>();
   for (const edge of view.edges) {
-    if (edge.sourceId === id) ids.add(edge.targetId);
-    else if (edge.targetId === id) ids.add(edge.sourceId);
+    if (edge.sourceId === primaryId) relatedIds.add(edge.targetId);
+    else if (edge.targetId === primaryId) relatedIds.add(edge.sourceId);
   }
-  const lines = new Set<number>();
-  for (const nodeId of ids) {
-    const node = view.nodeById.get(nodeId);
-    if (node) for (const line of node.lineRefs) lines.add(line);
+
+  const entries: Array<{ node: NodeView; priority: number; rank: number }> = [
+    { node: primary, priority: 0, rank: rank.get(primary.id) ?? 0 },
+  ];
+  for (const id of relatedIds) {
+    const node = view.nodeById.get(id);
+    if (node) entries.push({ node, priority: 1, rank: rank.get(id) ?? 0 });
   }
-  return [...lines].sort((a, b) => a - b);
+  entries.sort((a, b) => a.priority - b.priority || a.rank - b.rank);
+
+  for (const entry of entries) {
+    const color = nodeAccent(entry.node, side, pairColors, theme);
+    for (const line of entry.node.lineRefs) {
+      const colors = result.get(line);
+      if (!colors) result.set(line, [color]);
+      else if (!colors.includes(color)) colors.push(color);
+    }
+  }
+  return result;
 }
 
 function setHover(ref: ActiveRef): void {
@@ -650,24 +699,13 @@ function applySelection(): void {
   }
 
   const pairColors = comparison ? buildPairColors(comparison, state.theme) : null;
-  const sourceNode = comparison && sourceId ? comparison.source.nodeById.get(sourceId) : undefined;
-  const targetNode = comparison && targetId ? comparison.target.nodeById.get(targetId) : undefined;
-  const sourceAccent = sourceNode
-    ? (sourceNode.status === 'verified'
-        ? (pairColors?.source.get(sourceNode.id) ?? statusAccent('verified', state.theme))
-        : statusAccent(sourceNode.status, state.theme))
-    : undefined;
-  const targetAccent = targetNode
-    ? (targetNode.status === 'verified'
-        ? (pairColors?.target.get(targetNode.id) ?? statusAccent('verified', state.theme))
-        : statusAccent(targetNode.status, state.theme))
-    : undefined;
+  const sourceLineColors = highlightedLineColors(comparison, 'source', sourceId, pairColors, state.theme);
+  const targetLineColors = highlightedLineColors(comparison, 'target', targetId, pairColors, state.theme);
+  const sourceLines = [...sourceLineColors.keys()].sort((a, b) => a - b);
+  const targetLines = [...targetLineColors.keys()].sort((a, b) => a - b);
 
-  const sourceLines = active && sourceId ? relatedLineRefs(comparison, 'source', sourceId) : [];
-  const targetLines = active && targetId ? relatedLineRefs(comparison, 'target', targetId) : [];
-
-  setEditorHighlights(editors.source, sourceLines, sourceAccent);
-  setEditorHighlights(editors.target, targetLines, targetAccent);
+  setEditorHighlights(editors.source, sourceLineColors);
+  setEditorHighlights(editors.target, targetLineColors);
   if (sourceLines.length > 0) scrollEditorToLine(editors.source, Math.min(...sourceLines));
   if (targetLines.length > 0) scrollEditorToLine(editors.target, Math.min(...targetLines));
 
