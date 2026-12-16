@@ -556,6 +556,34 @@ function tryParseNetCentric(line: string): NetCentricLine | null {
 }
 
 /* ------------------------------------------------------------------ */
+/* Bracketed net rows: [C4.1, R3.2, U1A.3OUT]                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * DIY Circuit Creator can export one net per bracket row. Every listed
+ * endpoint belongs to that net, so the row is unioned like a net-centric
+ * line. This runs before table inference so commas inside brackets are not
+ * mistaken for a CSV row.
+ */
+function tryParseBracketNetLine(line: string): Endpoint[] | null {
+  const commentIndex = line.indexOf(';');
+  const effective = (commentIndex >= 0 ? line.slice(0, commentIndex) : line).trim();
+  const match = effective.match(/^\[\s*(.*?)\s*\]\s*,?$/);
+  if (!match) return null;
+  const body = match[1].trim();
+  if (!body) return null;
+  const parts = body.split(/[\s,]+/).filter(Boolean);
+  if (parts.length === 0) return null;
+  const endpoints: Endpoint[] = [];
+  for (const part of parts) {
+    const endpoint = parseEndpointToken(part);
+    if (!endpoint) return null;
+    endpoints.push(endpoint);
+  }
+  return endpoints;
+}
+
+/* ------------------------------------------------------------------ */
 /* SPICE-style element lines                                           */
 /* ------------------------------------------------------------------ */
 
@@ -882,6 +910,15 @@ export function parseNetlist(input: string): ParseResult {
     const netCentric = tryParseNetCentric(cleaned);
     if (netCentric) {
       processEndpoints(netCentric.endpoints, lineNo, { label: netCentric.label });
+      parsedLines += 1;
+      activeTable = null;
+      continue;
+    }
+
+    // 3b. Bracketed net rows: [C4.1, R3.2] — one row is one net.
+    const bracketNet = tryParseBracketNetLine(cleaned);
+    if (bracketNet) {
+      processEndpoints(bracketNet, lineNo);
       parsedLines += 1;
       activeTable = null;
       continue;
