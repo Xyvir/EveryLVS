@@ -565,6 +565,8 @@ const TWO_TERMINAL_SPICE_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 const IC_MODEL_TOKEN = /^(?:OPAMP|OP_AMP|COMPARATOR|REGULATOR|LDO|ADC|DAC|MCU|LOGIC|TIMER|VREF|EEPROM|FLASH|SRAM|DRIVER|GATE|BUFFER|INVERTER|MUX|SHIFTER|SENSOR|AMP|INAMP|PGA|PLL|DDS|CAN|RS485|UART|SPI|I2C|USB_HUB|ETHERNET|PHY|POWER_SWITCH|LOAD_SWITCH)$/i;
+// Part-number models such as LF347, LM358, NE555 or 74HC00.
+const IC_PART_TOKEN = /^(?:[A-Z]{2,}[0-9][A-Z0-9-]*|[0-9]+[A-Z]{2,}[0-9]*[A-Z0-9-]*)$/i;
 
 interface SpiceLine {
   ref: string;
@@ -573,7 +575,11 @@ interface SpiceLine {
 }
 
 function parseSpiceLine(line: string): SpiceLine | null {
-  const tokens = line.split(/\s+/).filter(Boolean);
+  // SPICE inline comments start with a semicolon (DIY Circuit Creator adds
+  // part descriptions this way). Keep the element tokens before it.
+  const commentIndex = line.indexOf(';');
+  const effective = (commentIndex >= 0 ? line.slice(0, commentIndex) : line).trim();
+  const tokens = effective.split(/\s+/).filter(Boolean);
   if (tokens.length < 3) return null;
   const ref = tokens[0];
   // Requiring a digit keeps ordinary prose ("Layout notes ...") from looking
@@ -612,7 +618,7 @@ function parseSpiceLine(line: string): SpiceLine | null {
     nets = [...rest];
   } else if (prefixType === 'ic') {
     const last = rest[rest.length - 1];
-    if (rest.length >= 3 && (inferTypeFromValue(last) || IC_MODEL_TOKEN.test(last))) {
+    if (rest.length >= 3 && (inferTypeFromValue(last) || IC_MODEL_TOKEN.test(last) || IC_PART_TOKEN.test(last))) {
       value = last;
       nets = rest.slice(0, -1);
     } else {
