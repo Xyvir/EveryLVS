@@ -15,7 +15,7 @@ import { PRESETS } from './lib/presets';
 import { buildCanonicalExport, buildDiffReport, statusHeadline } from './lib/report';
 import { graphStyles, type Theme } from './lib/graph-styles';
 import { buildPalette } from './lib/palette';
-import { DEFAULT_OPTIONS, type MatchOptions, type ParseResult } from './lib/types';
+import { DEFAULT_OPTIONS, type CanonicalNetlist, type MatchOptions, type ParseResult } from './lib/types';
 
 cytoscape.use(cola);
 
@@ -833,10 +833,10 @@ function renderBanner(comparison: ComparisonResult): void {
   $id<HTMLElement>('status-detail').textContent = bannerDetail(comparison);
 }
 
-function updatePaneMeta(side: Side, parse: ParseResult): void {
+function updatePaneMeta(side: Side, parse: ParseResult, netlist: CanonicalNetlist = parse.netlist): void {
   const meta = $id<HTMLElement>(`${side}-editor-meta`);
-  const comps = parse.netlist.components.length;
-  const nets = parse.netlist.nets.length;
+  const comps = netlist.components.length;
+  const nets = netlist.nets.length;
   const problems = parse.stats.warnings + parse.stats.errors;
   const isEmpty = comps === 0 && nets === 0 && state.text[side].trim() === '';
   const parts: string[] = [
@@ -942,8 +942,8 @@ function runCompare(): void {
 
   applyWarningMarkers(editors.source, sourceParse);
   applyWarningMarkers(editors.target, targetParse);
-  updatePaneMeta('source', sourceParse);
-  updatePaneMeta('target', targetParse);
+  updatePaneMeta('source', sourceParse, comparison.source.netlist);
+  updatePaneMeta('target', targetParse, comparison.target.netlist);
 
   renderBanner(comparison);
   renderGraph(graphs.source, comparison.source);

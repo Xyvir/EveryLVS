@@ -18,6 +18,7 @@ import {
   normalizeTypeToken,
   normalizeValueKey,
 } from './model';
+import { isSharedPackagePin } from './normalize';
 
 /* ------------------------------------------------------------------ */
 /* Internal parser types                                               */
@@ -616,7 +617,7 @@ function parseSpiceLine(line: string): SpiceLine | null {
   const rest = tokens.slice(1);
   const prefix = ref.match(/^([A-Za-z]+)/)?.[1]?.toUpperCase() ?? '';
   const prefixType = getPrefixType(ref);
-  const isSubcircuit = prefix === 'X';
+  const isSubcircuit = prefix === 'X' || prefix.startsWith('XOP') || prefix.startsWith('XU');
 
   let nets: string[];
   let value: string | undefined;
@@ -630,6 +631,15 @@ function parseSpiceLine(line: string): SpiceLine | null {
     if (rest.length >= 4) {
       value = rest[rest.length - 1];
       nets = rest.slice(0, -1);
+    } else {
+      nets = [...rest];
+    }
+  } else if (prefixType === 'voltage_source' || prefixType === 'current_source') {
+    // Source values can be multi-token, e.g. SIN( 0 1 50 0 0 0 ) or DC 5.
+    if (rest.length >= 2) {
+      nets = rest.slice(0, 2);
+      const valueTokens = rest.slice(2);
+      if (valueTokens.length > 0) value = valueTokens.join(' ');
     } else {
       nets = [...rest];
     }
@@ -701,6 +711,23 @@ function looksLikeNarrative(line: string): boolean {
 export function parseNetlist(input: string): ParseResult {
   const text = input.replace(/^\uFEFF/, '');
   const rawLines = text.split(/\r?\n/);
+  // Join SPICE continuation lines that start with '+' onto the previous line.
+  const logicalLines: Array<{ text: string; lineNo: number }> = [];
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const raw = rawLines[i];
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('+')) {
+      let target = logicalLines.length - 1;
+      while (target >= 0 && logicalLines[target].text.trim() === '') target -= 1;
+      if (target >= 0) {
+        logicalLines[target].text += ` ${trimmed.slice(1).trim()}`;
+      } else {
+        logicalLines.push({ text: raw, lineNo: i + 1 });
+      }
+    } else {
+      logicalLines.push({ text: raw, lineNo: i + 1 });
+    }
+  }
   const diagnostics: Diagnostic[] = [];
   const addDiag = (severity: Severity, message: string, line?: number): void => {
     diagnostics.push({ severity, ...(line !== undefined ? { line } : {}), message });
@@ -740,6 +767,7 @@ export function parseNetlist(input: string): ParseResult {
   let labelOrder = 0;
   let parsedLines = 0;
   let activeTable: ActiveTable | null = null;
+  let skipSubcircuit = false;
 
   const touchComponent = (
     rawRef: string,
@@ -866,10 +894,22 @@ export function parseNetlist(input: string): ParseResult {
     return true;
   };
 
-  for (let index = 0; index < rawLines.length; index += 1) {
-    const lineNo = index + 1;
-    const cleaned = stripComments(rawLines[index]);
+  for (let index = 0; index < logicalLines.length; index += 1) {
+    const rawLine = logicalLines[index].text;
+    const lineNo = logicalLines[index].lineNo;
+    const cleaned = stripComments(rawLine);
     if (cleaned === null) continue;
+
+    // SPICE directives and subcircuit definitions are not top-level parts.
+    if (skipSubcircuit) {
+      if (/^\.ENDS\b/i.test(cleaned)) skipSubcircuit = false;
+      continue;
+    }
+    if (/^\.SUBCKT\b/i.test(cleaned)) {
+      skipSubcircuit = true;
+      continue;
+    }
+    if (cleaned.startsWith('.')) continue;
 
     const delimiter = pickDelimiter(cleaned);
     const cells = delimiter ? splitDelimited(cleaned, delimiter) : null;
@@ -1163,6 +1203,10 @@ export function parseNetlist(input: string): ParseResult {
     if (net.attachments.length !== 1) continue;
     const attachment = net.attachments[0];
     const comp = componentById.get(attachment.componentId);
+    // Simulation sources may be stripped in mixed SPICE/layout mode, and a
+    // multi-unit package's shared power pin expands to one pin per gate.
+    if (comp && (comp.type === 'voltage_source' || comp.type === 'current_source')) continue;
+    if (comp && isSharedPackagePin(comp, attachment.pin)) continue;
     const ref = comp ? comp.rawRef : attachment.componentId;
     const netName = net.rawLabel !== undefined ? ` on net '${net.rawLabel}'` : ` on ${net.id}`;
     addDiag(
@@ -1187,7 +1231,7 @@ export function parseNetlist(input: string): ParseResult {
     stats: {
       totalLines: rawLines.length,
       parsedLines,
-      skippedLines: rawLines.length - parsedLines,
+      skippedLines: logicalLines.length - parsedLines,
       warnings,
       errors,
     },

@@ -9,6 +9,7 @@ import {
 import { computeWL, type WLMap, type WLRecord } from './wl';
 import { vf2Match, type Vf2Mode, type Vf2Result } from './vf2';
 import { canonicalNodeOrder } from './canonical';
+import { normalizePair } from './normalize';
 
 export type Side = 'source' | 'target';
 export type NodeStatus = 'verified' | 'divergent' | 'context';
@@ -416,6 +417,10 @@ export function compareNetlists(
   targetNetlist: CanonicalNetlist,
   options: MatchOptions,
 ): ComparisonResult {
+  const normalized = normalizePair(sourceNetlist, targetNetlist);
+  sourceNetlist = normalized.source;
+  targetNetlist = normalized.target;
+  const normalizationNote = normalized.mixed ? ' · SPICE/layout normalized' : '';
   const sourceGraph = buildMatchGraph(sourceNetlist, options);
   const targetGraph = buildMatchGraph(targetNetlist, options);
   const sourceWL = computeWL(sourceGraph, options);
@@ -519,7 +524,7 @@ export function compareNetlists(
         vf2Mode: mode,
         vf2Matched: true,
         vf2Steps: vf2Result.steps,
-        engineNote: `${engineLabel} · ${vf2Result.steps} search step${vf2Result.steps === 1 ? '' : 's'}`,
+        engineNote: `${engineLabel} · ${vf2Result.steps} search step${vf2Result.steps === 1 ? '' : 's'}${normalizationNote}`,
         wl,
       };
     }
@@ -556,9 +561,9 @@ export function compareNetlists(
     vf2Matched: false,
     vf2Steps: vf2Result.steps,
     ...(vf2Result.reason ? { vf2Reason: vf2Result.reason } : {}),
-    engineNote: vf2Result.steps === 0
+    engineNote: (vf2Result.steps === 0
       ? `VF2 ${mode} precheck rejected → 1-WL ×3 diff`
-      : `VF2 ${mode} probe · ${vf2Result.steps} step${vf2Result.steps === 1 ? '' : 's'} → 1-WL ×3 diff`,
+      : `VF2 ${mode} probe · ${vf2Result.steps} step${vf2Result.steps === 1 ? '' : 's'} → 1-WL ×3 diff`) + normalizationNote,
     wl,
   };
 }

@@ -77,7 +77,15 @@ const PREFIX_TYPES: Readonly<Record<string, string>> = {
 export function getPrefixType(rawRef: string): string | undefined {
   const match = rawRef.trim().match(/^([A-Za-z]+)/);
   if (!match) return undefined;
-  return PREFIX_TYPES[match[1].toUpperCase()];
+  const prefix = match[1].toUpperCase();
+  const exact = PREFIX_TYPES[prefix];
+  if (exact) return exact;
+  // TINA-style source names such as VS1, VG1 and VG1_DC, and op-amp
+  // subcircuit instances such as XOP2.
+  if (prefix.startsWith('XOP') || prefix.startsWith('XU')) return 'ic';
+  if (prefix.startsWith('V')) return 'voltage_source';
+  if (prefix.startsWith('I')) return 'current_source';
+  return undefined;
 }
 
 /**
