@@ -81,7 +81,11 @@ function buildCube(theme: 'dark' | 'light', reserved: readonly string[]): string
   return entries.map((entry) => entry.hex);
 }
 
+const paletteCache = new Map<'dark' | 'light', string[]>();
+
 export function buildPalette(theme: 'dark' | 'light'): string[] {
+  const cached = paletteCache.get(theme);
+  if (cached) return cached;
   const base = theme === 'dark' ? EGA_BRIGHT : EGA_DARK;
   const cube = buildCube(theme, base);
   const palette = [...base, ...cube];
@@ -113,5 +117,7 @@ export function buildPalette(theme: 'dark' | 'light'): string[] {
     if (!palette.includes(hex)) palette.push(hex);
   }
 
-  return palette.slice(0, PALETTE_SIZE);
+  const result = palette.slice(0, PALETTE_SIZE);
+  paletteCache.set(theme, result);
+  return result;
 }

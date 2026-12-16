@@ -769,22 +769,10 @@ html[data-theme='light'] .icon-moon {
 }
 
 .gutter-line.hl {
-  color: var(--accent);
+  color: var(--hl-color, var(--accent));
   font-weight: 700;
-  background: var(--line-hl);
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-
-.gutter-line.hl-inspected {
-  color: var(--accent-2);
-  background: var(--line-hl-inspected-soft);
-  box-shadow: inset 2px 0 0 var(--accent-2);
-}
-
-.gutter-line.hl-counterpart {
-  color: var(--amber);
-  background: var(--line-hl-counterpart-soft);
-  box-shadow: inset 2px 0 0 var(--amber);
+  background: color-mix(in srgb, var(--hl-color, var(--accent)) 12%, transparent);
+  box-shadow: inset 2px 0 0 var(--hl-color, var(--accent));
 }
 
 .gutter-line.has-warning {
@@ -837,18 +825,13 @@ html[data-theme='light'] .icon-moon {
 }
 
 .code-line.hl {
-  background: linear-gradient(90deg, var(--line-hl-strong) 0%, var(--line-hl) 58%, transparent 100%);
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-
-.code-line.hl-inspected {
-  background: linear-gradient(90deg, var(--line-hl-inspected) 0%, var(--line-hl-inspected-soft) 58%, transparent 100%);
-  box-shadow: inset 2px 0 0 var(--accent-2);
-}
-
-.code-line.hl-counterpart {
-  background: linear-gradient(90deg, var(--line-hl-counterpart) 0%, var(--line-hl-counterpart-soft) 58%, transparent 100%);
-  box-shadow: inset 2px 0 0 var(--amber);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--hl-color, var(--accent)) 28%, transparent) 0%,
+    color-mix(in srgb, var(--hl-color, var(--accent)) 10%, transparent) 58%,
+    transparent 100%
+  );
+  box-shadow: inset 2px 0 0 var(--hl-color, var(--accent));
 }
 
 .code-input {

@@ -80,7 +80,6 @@ interface GraphCtx {
 }
 
 type TraceRelation = 'matched' | 'nearest' | 'none';
-type EditorTone = 'inspected' | 'counterpart' | 'none';
 
 const state = {
   options: { ...DEFAULT_OPTIONS } as MatchOptions,
@@ -201,13 +200,14 @@ function setEditorText(side: Side, text: string): void {
   setEditorHighlights(editor, []);
 }
 
-function setEditorHighlights(editor: EditorCtx, lines: number[], tone: EditorTone = 'none'): void {
+function setEditorHighlights(editor: EditorCtx, lines: number[], accent?: string): void {
   const wanted = new Set(lines);
+  const color = accent ?? '';
+  editor.codeLayer.style.setProperty('--hl-color', color);
+  editor.gutterLayer.style.setProperty('--hl-color', color);
   const apply = (line: HTMLElement): void => {
-    const active = wanted.has(Number(line.dataset.line));
-    line.classList.toggle('hl', active);
-    line.classList.toggle('hl-inspected', active && tone === 'inspected');
-    line.classList.toggle('hl-counterpart', active && tone === 'counterpart');
+    line.classList.remove('hl-inspected', 'hl-counterpart');
+    line.classList.toggle('hl', wanted.has(Number(line.dataset.line)));
   };
   editor.codeLayer.querySelectorAll<HTMLElement>('.code-line').forEach(apply);
   editor.gutterLayer.querySelectorAll<HTMLElement>('.gutter-line').forEach(apply);
@@ -649,23 +649,25 @@ function applySelection(): void {
     }
   }
 
-  let sourceTone: EditorTone = 'none';
-  let targetTone: EditorTone = 'none';
-  if (active) {
-    if (active.side === 'source') {
-      sourceTone = 'inspected';
-      if (targetId) targetTone = 'counterpart';
-    } else {
-      targetTone = 'inspected';
-      if (sourceId) sourceTone = 'counterpart';
-    }
-  }
+  const pairColors = comparison ? buildPairColors(comparison, state.theme) : null;
+  const sourceNode = comparison && sourceId ? comparison.source.nodeById.get(sourceId) : undefined;
+  const targetNode = comparison && targetId ? comparison.target.nodeById.get(targetId) : undefined;
+  const sourceAccent = sourceNode
+    ? (sourceNode.status === 'verified'
+        ? (pairColors?.source.get(sourceNode.id) ?? statusAccent('verified', state.theme))
+        : statusAccent(sourceNode.status, state.theme))
+    : undefined;
+  const targetAccent = targetNode
+    ? (targetNode.status === 'verified'
+        ? (pairColors?.target.get(targetNode.id) ?? statusAccent('verified', state.theme))
+        : statusAccent(targetNode.status, state.theme))
+    : undefined;
 
   const sourceLines = active && sourceId ? relatedLineRefs(comparison, 'source', sourceId) : [];
   const targetLines = active && targetId ? relatedLineRefs(comparison, 'target', targetId) : [];
 
-  setEditorHighlights(editors.source, sourceLines, sourceTone);
-  setEditorHighlights(editors.target, targetLines, targetTone);
+  setEditorHighlights(editors.source, sourceLines, sourceAccent);
+  setEditorHighlights(editors.target, targetLines, targetAccent);
   if (sourceLines.length > 0) scrollEditorToLine(editors.source, Math.min(...sourceLines));
   if (targetLines.length > 0) scrollEditorToLine(editors.target, Math.min(...targetLines));
 
