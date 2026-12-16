@@ -56,6 +56,17 @@ export interface SideView {
   canonicalOrder: string[];
 }
 
+export interface SinglePinFix {
+  side: Side;
+  componentId: string;
+  componentRawRef: string;
+  pin: string;
+  fromNetId: string;
+  toNetId: string;
+  fromNetLabel: string;
+  toNetLabel: string;
+}
+
 export interface ComparisonResult {
   status: ComparisonStatus;
   options: MatchOptions;
@@ -77,6 +88,8 @@ export interface ComparisonResult {
   vf2Matched: boolean;
   vf2Steps: number;
   vf2Reason?: string;
+  /** One pin move that would make the graphs isomorphic, when a mismatch is one edit away. */
+  singleFix?: SinglePinFix;
   engineNote: string;
   wl: { source: WLMap; target: WLMap };
 }
@@ -409,6 +422,189 @@ function buildSideView(
 }
 
 /* ------------------------------------------------------------------ */
+/* Near-match single-pin fix search                                    */
+/* ------------------------------------------------------------------ */
+
+function wlClassMap(graph: MatchGraph, wl: WLMap): Map<string, string> {
+  const classes = new Map<string, string>();
+  for (const node of graph.nodes) {
+    classes.set(node.id, `${node.kind}|${(wl.get(node.id) as WLRecord).r3}`);
+  }
+  return classes;
+}
+
+function netDegreeCounts(graph: MatchGraph): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const node of graph.nodes) {
+    if (node.kind !== 'net') continue;
+    const degree = graph.incident.get(node.id)?.length ?? 0;
+    counts.set(degree, (counts.get(degree) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function adjustDegreeCount(counts: Map<number, number>, degree: number, delta: number): void {
+  const next = (counts.get(degree) ?? 0) + delta;
+  if (next === 0) counts.delete(degree);
+  else counts.set(degree, next);
+}
+
+function sameDegreeCounts(a: Map<number, number>, b: Map<number, number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [degree, count] of a) {
+    if (b.get(degree) !== count) return false;
+  }
+  return true;
+}
+
+/**
+ * Degree pairs (old net degree, new net degree) for which moving one pin leaves
+ * the net-degree multiset equal to the other side. This is a cheap pre-filter
+ * before running VF2 on candidate graphs.
+ */
+function moveDegreePairs(editCounts: Map<number, number>, otherCounts: Map<number, number>): Array<[number, number]> {
+  const pairs: Array<[number, number]> = [];
+  const degrees = [...editCounts.keys()].filter((degree) => degree > 0);
+  for (const fromDegree of degrees) {
+    for (const toDegree of degrees) {
+      const simulated = new Map(editCounts);
+      adjustDegreeCount(simulated, fromDegree, -1);
+      adjustDegreeCount(simulated, fromDegree - 1, 1);
+      adjustDegreeCount(simulated, toDegree, -1);
+      adjustDegreeCount(simulated, toDegree + 1, 1);
+      if (sameDegreeCounts(simulated, otherCounts)) pairs.push([fromDegree, toDegree]);
+    }
+  }
+  return pairs;
+}
+
+function fixNetLabel(graph: MatchGraph, netId: string): string {
+  const node = graph.nodeById.get(netId);
+  if (!node) return netId;
+  return node.net?.rawLabel ?? `Net ${node.canonicalIndex + 1}`;
+}
+
+function movePinToNet(
+  netlist: CanonicalNetlist,
+  edge: { compId: string; netId: string; pin: string; pinGroup: string },
+  toNetId: string,
+): CanonicalNetlist {
+  const fromNet = netlist.nets.find((net) => net.id === edge.netId);
+  const attachment = fromNet?.attachments.find(
+    (item) => item.componentId === edge.compId && item.pin === edge.pin,
+  );
+  const moved = {
+    componentId: edge.compId,
+    pin: edge.pin,
+    pinGroup: attachment?.pinGroup ?? edge.pinGroup,
+  };
+  return {
+    ...netlist,
+    nets: netlist.nets.map((net) => {
+      if (net.id === edge.netId) {
+        return {
+          ...net,
+          attachments: net.attachments.filter(
+            (item) => !(item.componentId === edge.compId && item.pin === edge.pin),
+          ),
+        };
+      }
+      if (net.id === toNetId) {
+        return { ...net, attachments: [...net.attachments, moved] };
+      }
+      return net;
+    }),
+  };
+}
+
+function findSingleFixOnSide(
+  side: Side,
+  editNetlist: CanonicalNetlist,
+  editGraph: MatchGraph,
+  otherGraph: MatchGraph,
+  otherWL: WLMap,
+  options: MatchOptions,
+): SinglePinFix | null {
+  if (editGraph.nodes.length !== otherGraph.nodes.length) return null;
+  if (editGraph.edges.length !== otherGraph.edges.length) return null;
+
+  const degreePairs = moveDegreePairs(netDegreeCounts(editGraph), netDegreeCounts(otherGraph));
+  if (degreePairs.length === 0) return null;
+
+  const netsByDegree = new Map<number, MatchGraphNode[]>();
+  for (const node of editGraph.nodes) {
+    if (node.kind !== 'net') continue;
+    const degree = editGraph.incident.get(node.id)?.length ?? 0;
+    const list = netsByDegree.get(degree);
+    if (list) list.push(node);
+    else netsByDegree.set(degree, [node]);
+  }
+  const edgesById = new Map(editGraph.edges.map((edge) => [edge.id, edge]));
+  const otherClasses = wlClassMap(otherGraph, otherWL);
+
+  for (const [fromDegree, toDegree] of degreePairs) {
+    const fromNets = netsByDegree.get(fromDegree) ?? [];
+    const toNets = netsByDegree.get(toDegree) ?? [];
+    for (const fromNet of fromNets) {
+      const incident = editGraph.incident.get(fromNet.id) ?? [];
+      for (const toNet of toNets) {
+        if (toNet.id === fromNet.id) continue;
+        for (const incidentEdge of incident) {
+          const edge = edgesById.get(incidentEdge.edgeId);
+          if (!edge) continue;
+
+          const candidateNetlist = movePinToNet(editNetlist, edge, toNet.id);
+          const candidateGraph = buildMatchGraph(candidateNetlist, options);
+          const candidateWL = computeWL(candidateGraph, options);
+          const candidateClasses = wlClassMap(candidateGraph, candidateWL);
+          const hostGraph = side === 'target' ? otherGraph : candidateGraph;
+          const patternGraph = side === 'target' ? candidateGraph : otherGraph;
+          const hostClasses = side === 'target' ? otherClasses : candidateClasses;
+          const patternClasses = side === 'target' ? candidateClasses : otherClasses;
+
+          const vf2 = vf2Match(hostGraph, patternGraph, 'iso', {
+            pattern: patternClasses,
+            host: hostClasses,
+          }, options);
+          if (!vf2.matched) continue;
+
+          const pairing = side === 'target'
+            ? pairEdgesForMapping(otherGraph, candidateGraph, vf2.mapping)
+            : pairEdgesForMapping(candidateGraph, otherGraph, vf2.mapping);
+          if (!pairing.ok) continue;
+
+          const componentNode = editGraph.nodeById.get(edge.compId);
+          return {
+            side,
+            componentId: edge.compId,
+            componentRawRef: componentNode?.component?.rawRef ?? componentNode?.component?.id ?? edge.compId,
+            pin: edge.pin,
+            fromNetId: fromNet.id,
+            toNetId: toNet.id,
+            fromNetLabel: fixNetLabel(editGraph, fromNet.id),
+            toNetLabel: fixNetLabel(editGraph, toNet.id),
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function findSingleFix(
+  sourceNetlist: CanonicalNetlist,
+  targetNetlist: CanonicalNetlist,
+  sourceGraph: MatchGraph,
+  targetGraph: MatchGraph,
+  sourceWL: WLMap,
+  targetWL: WLMap,
+  options: MatchOptions,
+): SinglePinFix | null {
+  return findSingleFixOnSide('target', targetNetlist, targetGraph, sourceGraph, sourceWL, options)
+    ?? findSingleFixOnSide('source', sourceNetlist, sourceGraph, targetGraph, targetWL, options);
+}
+
+/* ------------------------------------------------------------------ */
 /* Public comparison entry point                                       */
 /* ------------------------------------------------------------------ */
 
@@ -534,6 +730,9 @@ export function compareNetlists(
 
   // Exact/subgraph match failed: run 1-WL multiset subtraction for the diff.
   const diff = computeWLDiff(sourceGraph, targetGraph, sourceWL, targetWL, options);
+  const singleFix = mode === 'iso'
+    ? findSingleFix(sourceNetlist, targetNetlist, sourceGraph, targetGraph, sourceWL, targetWL, options)
+    : null;
   const source = buildSideView('source', sourceNetlist, sourceGraph, sourceWL, diff.sourceStatus, diff.sourceEdgeStatus);
   const target = buildSideView('target', targetNetlist, targetGraph, targetWL, diff.targetStatus, diff.targetEdgeStatus);
 
@@ -561,6 +760,7 @@ export function compareNetlists(
     vf2Matched: false,
     vf2Steps: vf2Result.steps,
     ...(vf2Result.reason ? { vf2Reason: vf2Result.reason } : {}),
+    ...(singleFix ? { singleFix } : {}),
     engineNote: (vf2Result.steps === 0
       ? `VF2 ${mode} precheck rejected → 1-WL ×3 diff`
       : `VF2 ${mode} probe · ${vf2Result.steps} step${vf2Result.steps === 1 ? '' : 's'} → 1-WL ×3 diff`) + normalizationNote,

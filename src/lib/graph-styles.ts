@@ -203,6 +203,18 @@ export function graphStyles(theme: Theme): StylesheetJson {
       },
     },
     {
+      selector: 'node.fix-hint',
+      style: {
+        'border-width': 4.2,
+        'border-style': 'dashed',
+        'border-color': p.inspected,
+        'underlay-color': p.inspected,
+        'underlay-opacity': 0.42,
+        'underlay-padding': 7,
+        'z-index': 25,
+      },
+    },
+    {
       selector: 'edge',
       style: {
         width: 1.8,

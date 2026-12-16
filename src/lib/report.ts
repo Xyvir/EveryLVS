@@ -53,14 +53,24 @@ function nodeRef(node: NodeView | undefined): string {
   return `${node.id} ${node.rawLabel !== undefined ? `“${node.rawLabel}”` : `Net ${node.id.replace(/^N/, '')}`}`;
 }
 
+function singleFixSentence(comparison: ComparisonResult): string {
+  const fix = comparison.singleFix;
+  if (!fix) return '';
+  const sideName = fix.side === 'source' ? 'Source' : 'Target';
+  const pin = fix.pin ? ` pin ${fix.pin}` : '';
+  return `Move ${sideName} ${fix.componentRawRef}${pin} from ${fix.fromNetLabel} to ${fix.toNetLabel}.`;
+}
+
 function summaryParagraph(comparison: ComparisonResult): string {
   switch (comparison.status) {
     case 'match':
       return `Exact VF2 isomorphism confirmed under the active match rules: all ${comparison.source.nodeCount} Source nodes and ${comparison.target.nodeCount} Target nodes map 1:1 with matching pin equivalence classes.`;
     case 'subgraph':
       return `Sub-assembly mode: every Target node and edge embeds in the Source. ${comparison.verifiedPairs} Target nodes were paired; ${comparison.contextSource} Source node${comparison.contextSource === 1 ? '' : 's'} remain as unused context.`;
-    case 'mismatch':
-      return `Exact VF2 matching failed. Three rounds of 1-WL colour refinement were subtracted as multisets: ${comparison.verifiedPairs} pair${comparison.verifiedPairs === 1 ? '' : 's'} share a final fingerprint, while ${comparison.divergentSource} Source and ${comparison.divergentTarget} Target nodes remain divergent.`;
+    case 'mismatch': {
+      const fix = comparison.singleFix ? ` Near match: ${singleFixSentence(comparison)} This makes the graphs isomorphic.` : '';
+      return `Exact VF2 matching failed. Three rounds of 1-WL colour refinement were subtracted as multisets: ${comparison.verifiedPairs} pair${comparison.verifiedPairs === 1 ? '' : 's'} share a final fingerprint, while ${comparison.divergentSource} Source and ${comparison.divergentTarget} Target nodes remain divergent.${fix}`;
+    }
     default:
       return 'Both sides need at least one parsed component-net connection before a comparison can run.';
   }
@@ -127,6 +137,9 @@ export function buildDiffReport(
   lines.push(`- **Engine:** ${comparison.engineNote}`);
   lines.push(`- **Verified counterpart pairs:** ${comparison.verifiedPairs}`);
   lines.push(`- **Divergent nodes total (both sides):** ${comparison.divergentTotal}`);
+  if (comparison.singleFix) {
+    lines.push(`- **Suggested single-pin fix:** ${singleFixSentence(comparison)} This would make the graphs isomorphic.`);
+  }
   if (comparison.vf2Reason) lines.push(`- **VF2 note:** ${comparison.vf2Reason}`);
   lines.push('');
 

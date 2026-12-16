@@ -3,6 +3,7 @@ import { compareNetlists } from '../compare';
 import { normalizeValueKey } from '../model';
 import { parseNetlist } from '../parser';
 import { PRESETS } from '../presets';
+import { buildDiffReport } from '../report';
 import { DEFAULT_OPTIONS, type CanonicalNetlist, type ParseResult } from '../types';
 
 const VALUE_STYLE_DIYLC = `C4    N001  N002  1nF ; Ceramic Capacitor (Radial) [Passive]
@@ -145,6 +146,7 @@ describe('built-in presets', () => {
     expect(comparison.target).toMatchObject({ componentCount: 8, netCount: 8 });
     expect(comparison.divergentTotal).toBe(21);
     expect(comparison.verifiedPairs).toBe(6);
+    expect(comparison.singleFix).toBeUndefined();
   });
 
   it('keeps the panel preset as an exact match', () => {
@@ -170,6 +172,16 @@ describe('TINA SPICE vs DIYLC normalization', () => {
     expect(comparison.status).toBe('mismatch');
     expect(comparison.divergentTotal).toBe(82);
     expect(comparison.verifiedPairs).toBe(7);
+    expect(comparison.singleFix).toMatchObject({
+      side: 'target',
+      componentRawRef: 'R8',
+      pin: '2',
+      fromNetLabel: 'N014',
+      toNetLabel: 'N008',
+    });
+    const report = buildDiffReport(comparison);
+    expect(report).toContain('Suggested single-pin fix');
+    expect(report).toContain('Move Target R8 pin 2 from N014 to N008.');
 
     const sourceComponents = comparison.source.netlist.components;
     const targetComponents = comparison.target.netlist.components;
@@ -191,6 +203,7 @@ describe('TINA SPICE vs DIYLC normalization', () => {
     expect(fixedTarget).not.toBe(preset.target);
     const { comparison } = comparePreset('tina-diy', fixedTarget);
     expect(comparison.status).toBe('match');
+    expect(comparison.singleFix).toBeUndefined();
     expect(comparison.source).toMatchObject({ componentCount: 26, netCount: 22, nodeCount: 48, edgeCount: 70 });
     expect(comparison.target).toMatchObject({ componentCount: 26, netCount: 22, nodeCount: 48, edgeCount: 70 });
   });

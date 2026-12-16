@@ -499,6 +499,10 @@ function renderGraph(ctx: GraphCtx, view: SideView): void {
   ctx.emptyEl.hidden = true;
 
   const comparison = state.comparison;
+  const fix = comparison?.singleFix;
+  const fixIds = fix && fix.side === ctx.side
+    ? new Set([fix.componentId, fix.fromNetId, fix.toNetId])
+    : null;
   const pairColors = comparison
     ? buildPairColors(comparison, state.theme)
     : { source: new Map<string, string>(), target: new Map<string, string>() };
@@ -527,7 +531,7 @@ function renderGraph(ctx: GraphCtx, view: SideView): void {
     elements.push({
       group: 'nodes',
       data: { id: node.id, label: node.cyLabel, accent, rank: rankById.get(node.id) ?? 0 },
-      classes: `${node.kind} status-${node.status}`,
+      classes: `${node.kind} status-${node.status}${fixIds?.has(node.id) ? ' fix-hint' : ''}`,
     });
   }
   for (const edge of sortedEdges) {
@@ -803,6 +807,14 @@ function statusIcon(status: ComparisonStatus): string {
   }
 }
 
+function singleFixMessage(comparison: ComparisonResult): string {
+  const fix = comparison.singleFix;
+  if (!fix) return '';
+  const sideName = fix.side === 'source' ? 'Source' : 'Target';
+  const pin = fix.pin ? ` pin ${fix.pin}` : '';
+  return `Near match — move ${sideName} ${fix.componentRawRef}${pin} from ${fix.fromNetLabel} to ${fix.toNetLabel} to make the netlists match.`;
+}
+
 function bannerDetail(comparison: ComparisonResult): string {
   switch (comparison.status) {
     case 'match':
@@ -812,8 +824,11 @@ function bannerDetail(comparison: ComparisonResult): string {
       if (extra === 0) return `All ${comparison.target.nodeCount} Target nodes embed in the Source; the graphs form an exact embedding.`;
       return `All ${comparison.target.nodeCount} Target nodes embed in the ${comparison.source.nodeCount}-node Source. ${extra} Source node${extra === 1 ? '' : 's'} remain as context.`;
     }
-    case 'mismatch':
-      return `${comparison.verifiedPairs} WL-verified pair${comparison.verifiedPairs === 1 ? '' : 's'} · Source ${comparison.divergentSource} divergent · Target ${comparison.divergentTarget} divergent. Hover any node to trace its counterpart or nearest candidate.`;
+    case 'mismatch': {
+      const fixMessage = singleFixMessage(comparison);
+      const prefix = fixMessage ? `${fixMessage} ` : '';
+      return `${prefix}${comparison.verifiedPairs} WL-verified pair${comparison.verifiedPairs === 1 ? '' : 's'} · Source ${comparison.divergentSource} divergent · Target ${comparison.divergentTarget} divergent. Hover any node to trace its counterpart or nearest candidate.`;
+    }
     default: {
       if (comparison.source.nodeCount === 0 && comparison.target.nodeCount === 0) {
         return 'Paste a netlist into both panes. SPICE elements, net-centric lists, From-To tables and wire schedules are inferred automatically.';
@@ -831,6 +846,9 @@ function renderBanner(comparison: ComparisonResult): void {
   $id<HTMLElement>('status-icon').innerHTML = statusIcon(comparison.status);
   $id<HTMLElement>('status-title').textContent = statusHeadline(comparison);
   $id<HTMLElement>('status-detail').textContent = bannerDetail(comparison);
+  const legendFix = $id<HTMLElement>('legend-fix');
+  legendFix.hidden = !comparison.singleFix;
+  legendFix.title = singleFixMessage(comparison);
 }
 
 function updatePaneMeta(side: Side, parse: ParseResult, netlist: CanonicalNetlist = parse.netlist): void {

@@ -1090,6 +1090,11 @@ html[data-theme='light'] .icon-moon {
   box-shadow: 0 0 8px rgba(56, 189, 248, 0.24);
 }
 
+.legend-dot.fix {
+  border: 1.5px dashed var(--accent-2);
+  background: color-mix(in srgb, var(--accent-2) 24%, transparent);
+}
+
 /* --------------------------------------------------------------------------
    Graph panels
    -------------------------------------------------------------------------- */
