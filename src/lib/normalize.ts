@@ -247,6 +247,8 @@ function isRailNet(net: NetNode | undefined): boolean {
 function unusedGateIds(netlist: CanonicalNetlist): string[] {
   const pinNet = pinNetMap(netlist);
   const netById = new Map(netlist.nets.map((net) => [net.id, net]));
+  const attachmentCount = new Map<string, number>();
+  for (const net of netlist.nets) attachmentCount.set(net.id, net.attachments.length);
   const plusFanout = new Map<string, number>();
   for (const comp of netlist.components) {
     if (comp.type !== 'opamp') continue;
@@ -260,9 +262,16 @@ function unusedGateIds(netlist: CanonicalNetlist): string[] {
     const out = pinNet.get(`${comp.id}|OUT`);
     const minus = pinNet.get(`${comp.id}|-IN`);
     const plus = pinNet.get(`${comp.id}|+IN`);
-    if (!out || !minus || !plus || out !== minus) continue;
+    if (!plus) continue;
     const rail = isRailNet(netById.get(plus)) || (plusFanout.get(plus) ?? 0) >= 2;
-    if (rail) ids.push(comp.id);
+    if (!rail) continue;
+
+    // An unused gate is either a unity-gain buffer (OUT tied to -IN) or a
+    // gate whose -IN and OUT are both left floating.
+    const tiedBuffer = out !== undefined && minus !== undefined && out === minus;
+    const outFloating = out === undefined || (attachmentCount.get(out) ?? 0) <= 1;
+    const minusFloating = minus === undefined || (attachmentCount.get(minus) ?? 0) <= 1;
+    if (tiedBuffer || (outFloating && minusFloating)) ids.push(comp.id);
   }
   return ids;
 }

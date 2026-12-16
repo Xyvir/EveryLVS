@@ -74,7 +74,7 @@ export function buildMatchGraph(netlist: { components: ComponentNode[]; nets: Ne
       canonicalIndex: i,
       component: comp,
       typeKey: normalizeTypeToken(comp.type),
-      valueKey: normalizeValueKey(comp.value),
+      valueKey: normalizeValueKey(comp.value, comp.type),
       refKey: normalizeRefKey(comp.rawRef),
       rawLabelKey: '',
     });

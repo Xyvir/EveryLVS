@@ -22,8 +22,29 @@ export function normalizeLabelKey(label: string): string {
   return label.trim().toUpperCase();
 }
 
-export function normalizeValueKey(value?: string): string {
-  return (value ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+export function normalizeValueKey(value?: string, type?: string): string {
+  const raw = (value ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toUpperCase()
+    .replace(/[µμ]/g, 'U')
+    .replace(/Ω/g, 'OHM');
+  if (!raw) return raw;
+
+  const kind = normalizeTypeToken(type ?? '');
+  if (kind === 'capacitor' || kind === 'inductor') {
+    const unit = kind === 'capacitor' ? 'F' : 'H';
+    const compact = raw.replace(/\s+/g, '');
+    const match = compact.match(/^([+-]?\d+(?:[.,]\d+)?)([PNUMK]?)(?:F|H|OHM)?$/);
+    if (match) {
+      const number = match[1].replace(',', '.');
+      return `${number}${match[2] ?? ''}${unit}`;
+    }
+  }
+  if (kind === 'resistor') {
+    return raw.replace(/\s+/g, '').replace(/OHMS?$/, '');
+  }
+  return raw;
 }
 
 export function normalizeTypeToken(type: string): string {

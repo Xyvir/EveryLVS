@@ -795,7 +795,7 @@ export function parseNetlist(input: string): ParseResult {
       if (comp.value === undefined) {
         comp.value = value;
         comp.valueLine = line;
-      } else if (normalizeValueKey(comp.value) !== normalizeValueKey(value)) {
+      } else if (normalizeValueKey(comp.value, getPrefixType(comp.rawRef) ?? comp.explicitType) !== normalizeValueKey(value, getPrefixType(comp.rawRef) ?? comp.explicitType)) {
         addDiag(
           'warning',
           `${comp.rawRef}: value "${value}" conflicts with "${comp.value}" (line ${comp.valueLine ?? '?'}); keeping "${comp.value}".`,
